@@ -520,6 +520,7 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
 
     func presentModal() {
         PulseTouchBarBridge.setSystemModalShowsCloseBox(false)
+        modalTouchBar.escapeKeyReplacementItemIdentifier = escItemIdentifier
         let ok = PulseTouchBarBridge.presentSystemModalTouchBar(modalTouchBar, identifier: trayItemIdentifier)
         isPresented = ok
     }
@@ -749,6 +750,8 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
             let item = NSCustomTouchBarItem(identifier: identifier)
             let button = NSButton(title: "esc", target: self, action: #selector(escTapped))
             button.translatesAutoresizingMaskIntoConstraints = false
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.widthAnchor.constraint(equalToConstant: 64).isActive = true
             item.view = button
             return item
