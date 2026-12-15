@@ -227,6 +227,11 @@ cp -R build/PulseBar.app /Applications/
 open -a /Applications/PulseBar.app
 ```
 
+### Code Signing (required to persist macOS permissions)
+`./scripts/build_app.sh` signs the `.app` automatically:
+- if a local Code Signing certificate named `PulseBar Local Dev` exists in **Keychain Access**, it is used so granted permissions (Audio Capture, Accessibility) **persist across rebuilds**;
+- otherwise it falls back to ad-hoc signing (`codesign --sign -`), which may cause macOS to reset TCC permissions on every rebuild (you can also replace it with your own Apple Development certificate).
+
 ### Requirements
 - **macOS 13.0+** (MacBook Pro with Touch Bar, or Touch Bar Simulator)
 - **Permissions:**
@@ -237,3 +242,12 @@ open -a /Applications/PulseBar.app
 - **UI & Bridge:** `Swift`, `SwiftUI`, `AppKit`, Objective-C (`TouchBarBridge` for private `DFRFoundation` Control Strip integration)
 - **DSP & Audio:** `CoreAudio` (Process Tap), `AudioToolbox`, `Accelerate` (`vDSP` DFT / FFT)
 - **System:** `IOKit`, `CoreWLAN`, `Network`
+
+## Documentation
+- **[User Guide](docs/USER_GUIDE.en.md)** — installation, `PulseBar Local Dev` code signing setup, Touch Bar gestures, settings, and troubleshooting.
+- **[All 18 Modules & 11 Screensavers Reference](docs/MODULES.en.md)** — detailed breakdown of every module, physics formulas, triggers, and screenshots.
+- **[Audio, DSP & RTA Studio](docs/RTA_AND_AUDIO.en.md)** — CoreAudio Process Tap, 2048-point Blackman FFT, Parseval calibration, EBU R128 / EBU R68 / DIN 45406 standards, and full math breakdown.
+- **[Architecture](docs/ARCHITECTURE.en.md)** — `TouchBarBridge` + Swift layout, `esc` pinning, `ContextEngine`, and `TouchBarTouchOverlay`.
+
+## License
+Distributed under the [PulseBar Non-Commercial License](LICENSE) — personal, educational, and non-commercial use only. **Commercial use, resale, or inclusion in commercial products without prior written permission from the author is prohibited.**

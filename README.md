@@ -227,6 +227,11 @@ cp -R build/PulseBar.app /Applications/
 open -a /Applications/PulseBar.app
 ```
 
+### Подпись приложения (обязательно для сохранения прав macOS)
+Скрипт `./scripts/build_app.sh` автоматически подписывает `.app`:
+- если в **Связке ключей (Keychain Access)** есть локальный сертификат подписи кода с именем `PulseBar Local Dev` — используется он, и выданные права (аудио, Accessibility) **не слетают** при пересборках;
+- если сертификата нет — используется ad-hoc подпись (`codesign --sign -`), из-за чего macOS может сбрасывать разрешения TCC после каждого перебилда (либо можно переподписать своим Apple Development сертификатом).
+
 ### Требования и разрешения
 - **macOS 13.0+** (MacBook Pro с Touch Bar или Touch Bar Simulator)
 - **Права в Системных настройках:**
@@ -237,3 +242,12 @@ open -a /Applications/PulseBar.app
 - **UI и мост к Touch Bar:** `Swift`, `SwiftUI`, `AppKit`, Objective-C (`TouchBarBridge` для приватного `DFRFoundation` Control Strip)
 - **DSP и аудио:** `CoreAudio` (Process Tap), `AudioToolbox`, `Accelerate` (`vDSP` DFT / FFT)
 - **Система:** `IOKit`, `CoreWLAN`, `Network`
+
+## Документация
+- **[Руководство пользователя](docs/USER_GUIDE.md)** — установка, создание сертификата `PulseBar Local Dev`, права macOS, все жесты Touch Bar, настройки и Troubleshooting.
+- **[Справочник всех 18 модулей и 11 скринсейверов](docs/MODULES.md)** — подробный разбор каждого режима, механик, авто-триггеров и скриншотов.
+- **[Аудио, DSP и RTA Studio](docs/RTA_AND_AUDIO.md)** — CoreAudio Process Tap, 2048-point Blackman FFT, калибровка по Парсевалю, стандарты EBU R128 / EBU R68 / DIN 45406 и 9 визуализаторов.
+- **[Архитектура проекта](docs/ARCHITECTURE.md)** — структура `TouchBarBridge` + Swift, `esc` pinning, `ContextEngine` и `TouchBarTouchOverlay`.
+
+## Лицензия
+Проект распространяется под [некоммерческой лицензией](LICENSE) — разрешено личное, учебное и иное некоммерческое использование. **Любое коммерческое использование, продажа или включение в платные продукты без письменного разрешения автора запрещены.**
