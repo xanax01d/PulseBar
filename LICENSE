@@ -1,0 +1,70 @@
+PulseBar Non-Commercial License
+
+Copyright (c) 2026 Zaharia Klimkovich (xanax01d)
+Repository: https://github.com/xanax01d/PulseBar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, and distribute the Software solely for personal, educational,
+research, or other non-commercial purposes, subject to the following conditions:
+
+1. Commercial Use Prohibited:
+   You may NOT use, sell, sublicense, monetize, bundle, or distribute the
+   Software (in whole or in part, modified or unmodified) for any commercial
+   purpose without prior written permission from the copyright holder.
+   "Commercial purpose" includes, without limitation:
+   - direct or indirect sale, licensing, or paid distribution;
+   - internal use within a commercial company, enterprise, or business workflow;
+   - integration into SaaS platforms, paid services, consulting, or paid bundles.
+
+2. No App Store or Binary Repackaging:
+   You may NOT submit, publish, or redistribute compiled binaries or `.app`
+   bundles of the Software to the Mac App Store, Setapp, third-party download
+   portals, or mirror sites without prior written permission from the author.
+
+3. Attribution & Fork Requirements:
+   The above copyright notice, this license text, and an explicit link to the
+   original repository (https://github.com/xanax01d/PulseBar) must be preserved
+   in all copies, forks, and derivative works. Any modified version must clearly
+   state that it has been modified from the original.
+
+4. Brand & Asset Protection:
+   The name "PulseBar", its app icon, banners, and visual assets may NOT be used
+   to endorse or promote forks, derivative works, or third-party products
+   without prior written permission from the copyright holder.
+
+5. No AI / ML Training:
+   You may NOT use, scrape, or include the Software, its source code, or its
+   visual assets in any dataset used to train, fine-tune, or evaluate machine
+   learning or artificial intelligence models without prior written permission.
+
+6. No Adware, Telemetry, or Malicious Bundling:
+   You may NOT bundle, wrap, or redistribute the Software with adware, hidden
+   telemetry, tracking SDKs, cryptocurrency miners, paywalls, or third-party
+   installers.
+
+7. No Support Obligation:
+   The copyright holder has no obligation to provide maintenance, technical
+   support, bug fixes, updates, or compatibility with future macOS releases.
+
+8. Severability:
+   If any provision of this License is held to be invalid or unenforceable under
+   applicable law, the remaining provisions shall remain in full force and effect.
+
+9. No Removal of Attribution in Metadata or UI:
+   You may NOT remove, obscure, or alter copyright notices, authorship credits,
+   or repository links from application metadata (`Info.plist`), About/Settings
+   screens, or documentation in any fork or modified build.
+
+10. Reservation of Rights:
+   All rights not expressly granted under this License are reserved by the
+   copyright holder. No implied licenses or patent rights are granted.
+
+11. Disclaimer:
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+   THE SOFTWARE.
