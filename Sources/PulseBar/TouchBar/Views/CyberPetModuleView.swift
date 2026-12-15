@@ -169,14 +169,19 @@ struct CyberPetModuleView: View {
                 }
                 .background(Color.black)
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
+                .overlay(
+                    TouchBarTouchOverlay(
+                        onTouchDown: { x in
                             let w = max(1, geo.size.width)
-                            let norm = value.location.x / w
-                            anchorX = min(0.9, max(0.1, norm))
+                            let norm = min(0.9, max(0.1, x / w))
+                            pet.handlePetting(normalizedX: norm)
+                        },
+                        onTouchMove: { x in
+                            let w = max(1, geo.size.width)
+                            let norm = min(0.9, max(0.1, x / w))
                             pet.handlePetting(normalizedX: norm)
                         }
+                    )
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: 28)
@@ -212,19 +217,29 @@ struct CyberPetModuleView: View {
         let floorRect = CGRect(x: 0, y: size.height - 2, width: size.width, height: 1.5)
         context.fill(Path(floorRect), with: .color(floorColor.opacity(floorAlpha)))
 
+        let dt = pet.lastWalkTime == 0 ? 0 : min(0.1, max(0.0, now - pet.lastWalkTime))
+        pet.lastWalkTime = now
+
         let normX: CGFloat
         let facingRight: Bool
         if isPurring {
-            normX = pet.petNormalizedX
+            normX = min(0.9, max(0.1, pet.petNormalizedX))
+            pet.walkX = normX
             facingRight = normX >= 0.5
         } else if isTyping || isDancing {
-            normX = anchorX
-            facingRight = true
+            normX = pet.walkX
+            facingRight = pet.walkDir > 0
         } else {
-            let cycle = (time * 0.075).truncatingRemainder(dividingBy: 2.0)
-            let raw = cycle <= 1.0 ? cycle : (2.0 - cycle)
-            normX = CGFloat(0.10 + raw * 0.80)
-            facingRight = cycle <= 1.0
+            pet.walkX += pet.walkDir * CGFloat(dt) * 0.06
+            if pet.walkX >= 0.90 {
+                pet.walkX = 0.90
+                pet.walkDir = -1.0
+            } else if pet.walkX <= 0.10 {
+                pet.walkX = 0.10
+                pet.walkDir = 1.0
+            }
+            normX = pet.walkX
+            facingRight = pet.walkDir > 0
         }
 
         let catX = max(18, min(size.width - 18, normX * size.width))

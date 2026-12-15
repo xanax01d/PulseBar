@@ -346,11 +346,10 @@ struct StickmanFightView: View {
             .frame(maxWidth: .infinity, maxHeight: 28)
             .background(Color.black)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onEnded { value in
-                        engine.shockwave(atX: value.location.x)
-                    }
+            .overlay(
+                TouchBarTouchOverlay(
+                    onTouchDown: { x in engine.shockwave(atX: x) }
+                )
             )
         }
     }

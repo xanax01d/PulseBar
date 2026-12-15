@@ -178,11 +178,11 @@ struct NeonLavaView: View {
             .frame(maxWidth: .infinity, maxHeight: 28)
             .background(Color.black)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        sim.splash(atX: value.location.x, strength: -85.0)
-                    }
+            .overlay(
+                TouchBarTouchOverlay(
+                    onTouchDown: { x in sim.splash(atX: x, strength: -95.0) },
+                    onTouchMove: { x in sim.splash(atX: x, strength: -85.0) }
+                )
             )
         }
     }

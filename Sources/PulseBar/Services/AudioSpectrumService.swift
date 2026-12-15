@@ -75,6 +75,7 @@ final class AudioSpectrumService: ObservableObject {
             isCapturing = true
             lastAudioTime = Date.timeIntervalSinceReferenceDate
             DispatchQueue.main.async { [weak self] in
+                self?.hasReceivedAudioBuffers = true
                 self?.startDecayTimer()
             }
         }

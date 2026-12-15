@@ -26,6 +26,9 @@ final class CyberPetService: ObservableObject {
     @Published var isPurring: Bool = false
     @Published var lastPetTime: TimeInterval = 0
     @Published var petNormalizedX: CGFloat = 0.5
+    var walkX: CGFloat = 0.5
+    var walkDir: CGFloat = 1.0
+    var lastWalkTime: TimeInterval = 0
 
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
