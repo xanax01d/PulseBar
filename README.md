@@ -1,15 +1,239 @@
-# PulseBar
+<div align="center">
 
-Native macOS Touch Bar & Menu Bar utility written in Swift + Objective-C (`TouchBarBridge`).
+<img src="docs/assets/hero-banner.png" alt="PulseBar Banner" width="100%" />
 
-## Features
-- **HUD / PWR / DSK / SRV / VPN / BT / MIX / NTF / APP / DL / SLP**: system telemetry, server ping/SSH launcher, audio mixer, Bluetooth battery & quick output switcher, app-specific shortcuts, caffeine & privacy dot.
-- **MUS**: Spotify / Apple Music / Yandex Music controls with live synced lyrics, album artwork capsule and seek slider.
-- **VIS & RTA Studio**: CoreAudio Process Tap system audio spectrum analyzer (`SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`) with 28 ISO 1/3-octave bands, Blackman FFT window, Parseval zero-scalloping calibration, and EBU R128 / EBU R68 / DIN 45406 broadcast scales (`dBFS`, `LUFS`, `LKFS`, `dBu`, `dBV`) + customizable clip threshold.
-- **OLED Screensaver**: 11 animated Touch Bar screensavers including `RTA Studio`.
-- **GIT / PET / MEME / LAVA / STCK**: quick Git repo status & actions, tactile Bongo Pet with Taptic Engine purring (`CAT`, `FROG`, `DUCK`, `GHST`, `ALN`), 60-meme monitor with wasted translation, interactive wave lava, and kung-fu/soccer stickmen.
+<h1>PulseBar</h1>
 
-## Build
+<p>
+  <strong>Нативная утилита для Touch Bar и Menu Bar на macOS</strong> на Swift, SwiftUI и Objective-C (<code>TouchBarBridge</code>).
+</p>
+
+<p>
+  <b>🇷🇺 Русский</b> &nbsp;|&nbsp; <a href="README.en.md">🇬🇧 English</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/macOS-13.0%2B-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS 13.0+" />
+  <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift" />
+  <img src="https://img.shields.io/badge/CoreAudio-Process%20Tap-00D8FF?style=flat-square" alt="CoreAudio Process Tap" />
+  <img src="https://img.shields.io/badge/Touch%20Bar-18%20%D0%BC%D0%BE%D0%B4%D1%83%D0%BB%D0%B5%D0%B9-A855F7?style=flat-square" alt="18 Modules" />
+</p>
+
+</div>
+
+Превращает Touch Bar MacBook Pro в модульную панель телеметрии, студийный RTA-анализатор спектра, пульт управления музыкой и микшером, быстрый SSH/Git-лончер и интерактивную OLED-площадку — без Electron и без виртуальных аудиодрайверов.
+
+---
+
+## Обзор всех режимов
+
+![Все режимы PulseBar](docs/screenshots/ALL_MODES.png)
+
+---
+
+## Модули
+
+### Система и телеметрия
+
+#### `HUD` — Системная телеметрия в реальном времени
+График загрузки CPU, потребление RAM (`использовано / всего`) и скорость сети (`↓ RX / ↑ TX`).
+![HUD](docs/screenshots/HUD.png)
+
+#### `PWR` — Питание и охлаждение
+Процент батареи, текущая мощность зарядки/разрядки (`W`), температура процессора и обороты вентилятора (`RPM`).
+![PWR](docs/screenshots/PWR.png)
+
+#### `DSK` — Wi-Fi и хранилище
+Уровень сигнала Wi-Fi (`dBm`) + скорость линка, свободное место на SSD и статус корзины с очисткой в один тап.
+![DSK](docs/screenshots/DSK.png)
+
+#### `SLP` — Кофеин и индикатор приватности
+Таймеры запрета сна (`15м`, `30м`, `60м`, `90м`) и живой индикатор активности микрофона/камеры.
+![SLP](docs/screenshots/SLP.png)
+
+---
+
+### Аудио, музыка и студийный RTA
+
+#### `VIS` — Спектроанализатор и RTA Studio (9 пресетов)
+Захват системного звука напрямую через **CoreAudio Process Tap** (без BlackHole / Soundflower):
+- **9 визуализаторов:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`
+- **RTA Studio:** 28 третьоктавных полос по ISO (`25 Гц – 16 кГц`), окно Блэкмана, калибровка по Парсевалю (нулевой scalloping loss) и байпас с нулевой задержкой в режиме RTA
+- **Вещательные стандарты и шкалы:** `dBFS`, `LUFS`, `LKFS`, `dBu`, `dBV`, стандарты EBU R128 / EBU R68 / DIN 45406 и настраиваемая красная линия порога зашкала
+
+![Все эффекты визуализатора](docs/screenshots/VIS_ALL.png)
+
+<details>
+<summary>Показать все 9 эффектов визуализатора по отдельности</summary>
+
+| Пресет | Скриншот |
+| :---: | :--- |
+| `SPEC` | ![SPEC](docs/screenshots/VIS_SPEC.png) |
+| `LED` | ![LED](docs/screenshots/VIS_LED.png) |
+| `RTA` | ![RTA](docs/screenshots/VIS_RTA.png) |
+| `MTRX` | ![MTRX](docs/screenshots/VIS_MTRX.png) |
+| `WAVE` | ![WAVE](docs/screenshots/VIS_WAVE.png) |
+| `DUAL` | ![DUAL](docs/screenshots/VIS_DUAL.png) |
+| `FIRE` | ![FIRE](docs/screenshots/VIS_FIRE.png) |
+| `SONR` | ![SONR](docs/screenshots/VIS_SONR.png) |
+| `STAR` | ![STAR](docs/screenshots/VIS_STAR.png) |
+
+</details>
+
+#### `MUS` — Плеер и синхронные тексты песен
+Управление Spotify, Apple Music и Яндекс Музыкой с мини-обложкой трека, ползунком перемотки и бегущей строкой текста песни.
+![MUS](docs/screenshots/MUS.png)
+
+#### `MIX` — Поприложенческий аудиомикшер
+Раздельные ползунки громкости и mute для системного вывода, микрофона и активных приложений со звуком.
+![MIX](docs/screenshots/MIX.png)
+
+#### `BT` — Bluetooth и переключение вывода
+Заряд подключённых Bluetooth-устройств и переключение аудиовыхода в одно касание.
+![BT](docs/screenshots/BT.png)
+
+---
+
+### Продуктивность и инструменты разработчика
+
+#### `APP` — Контекстные шорткаты приложений
+Автоматически подстраивается под активное окно (браузеры, терминалы, IDE, Finder и др.) и выводит быстрые кнопки действий.
+![APP](docs/screenshots/APP.png)
+
+#### `GIT` — Статус репозитория и быстрые действия
+Показывает текущий репозиторий, ветку, количество изменённых файлов и кнопки `Pull`, `Fetch`, `Stash`.
+![GIT](docs/screenshots/GIT.png)
+
+#### `SRV` — Мониторинг серверов и SSH
+Живой пинг (`ms`) по списку серверов с обновлением и запуском SSH-сессии по тапу.
+![SRV](docs/screenshots/SRV.png)
+
+#### `VPN` — Статус VPN и внешняя проверка
+Показывает состояние туннеля и обновляет внешний статус подключения по нажатию.
+![VPN](docs/screenshots/VPN.png)
+
+#### `NTF` — Лента уведомлений
+Счётчик непрочитанных уведомлений с выдвижной панелью прямо на Touch Bar.
+![NTF](docs/screenshots/NTF.png)
+
+#### `DL` — Загрузчик видео и файлов из буфера
+Ловит скопированную ссылку и позволяет сразу скачать файл/медиа с Touch Bar.
+![DL](docs/screenshots/DL.png)
+
+---
+
+### Интерактив и OLED-скринсейверы
+
+#### `PET` — Тактильный бонго-питомец (5 скинов)
+Реагирует на набор текста с клавиатуры, отстукивает в такт и мурчит через Taptic Engine. Доступно 5 скинов: `CAT`, `FROG`, `DUCK`, `GHST`, `ALN`.
+
+![Все скины питомцев](docs/screenshots/PET_ALL.png)
+
+<details>
+<summary>Показать все 5 скинов питомцев по отдельности</summary>
+
+| Скин | Скриншот |
+| :---: | :--- |
+| `CAT` | ![CAT](docs/screenshots/PET_CAT.png) |
+| `FROG` | ![FROG](docs/screenshots/PET_FROG.png) |
+| `DUCK` | ![DUCK](docs/screenshots/PET_DUCK.png) |
+| `GHST` | ![GHST](docs/screenshots/PET_GHST.png) |
+| `ALN` | ![ALN](docs/screenshots/PET_ALN.png) |
+
+</details>
+
+#### `MEME` — Монитор 60 мемов (8 анимированных эффектов)
+Лента из 60 мемов с потраченным переводом, живыми бейджами телеметрии (температура, заряд, нажатия) и 8 фоновыми эффектами (`flames`, `matrix`, `rain`, `wave`, `stonks`, `panic`, `stars`, `rays`):
+
+![Все эффекты мемов](docs/screenshots/MEME_ALL.png)
+
+<details>
+<summary>Показать 8 эффектов мемов по отдельности</summary>
+
+| Эффект | Скриншот |
+| :---: | :--- |
+| `1 — ОГНЬ (flames)` | ![MEME 1](docs/screenshots/MEME_1.png) |
+| `2 — ВЗЛМ (matrix)` | ![MEME 2](docs/screenshots/MEME_2.png) |
+| `3 — СЕТЬ (rain)` | ![MEME 3](docs/screenshots/MEME_3.png) |
+| `4 — ЧИЛЛ (wave)` | ![MEME 4](docs/screenshots/MEME_4.png) |
+| `5 — СТНК (stonks)` | ![MEME 5](docs/screenshots/MEME_5.png) |
+| `6 — ПАНК (panic)` | ![MEME 6](docs/screenshots/MEME_6.png) |
+| `7 — БОНК (stars)` | ![MEME 7](docs/screenshots/MEME_7.png) |
+| `8 — ЧАД (rays)` | ![MEME 8](docs/screenshots/MEME_8.png) |
+
+</details>
+
+#### `LAVA` — Интерактивная неоновая лава
+Жидкая волновая заливка с реакцией на прикосновения и звук (`MAGMA` и другие палитры).
+![LAVA](docs/screenshots/LAVA.png)
+
+#### `STCK` — Арена стикманов (3 режима)
+Интерактивная арена с ударной волной по тапу и тремя режимами:
+
+- **DUEL** — дуэль 1 на 1 с джебами, апперкотами, вертушками, блоками и искрами:
+![STCK DUEL](docs/screenshots/STCK_DUEL.png)
+
+- **BRWL** — массовый замес команда на команду:
+![STCK BRWL](docs/screenshots/STCK_BRWL.png)
+
+- **BALL** — стикман-футбол с пасами, навесами и пушечными ударами:
+![STCK BALL](docs/screenshots/STCK_BALL.png)
+
+#### OLED-скринсейверы (11 эффектов)
+Включаются автоматически при простое (или по двойному тапу на часы): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix` и `RTA Studio`.
+
+![Все скринсейверы](docs/screenshots/SAVER_ALL.png)
+
+<details>
+<summary>Показать все 11 скринсейверов по отдельности</summary>
+
+| Эффект | Скриншот |
+| :--- | :--- |
+| `Plasma Wave` | ![Plasma Wave](docs/screenshots/SAVER_1.png) |
+| `Neon Spectrum` | ![Neon Spectrum](docs/screenshots/SAVER_2.png) |
+| `Cyber Rain` | ![Cyber Rain](docs/screenshots/SAVER_3.png) |
+| `KITT Scanner` | ![KITT Scanner](docs/screenshots/SAVER_4.png) |
+| `Pulse ECG` | ![Pulse ECG](docs/screenshots/SAVER_5.png) |
+| `Aurora Borealis` | ![Aurora Borealis](docs/screenshots/SAVER_6.png) |
+| `DNA Helix` | ![DNA Helix](docs/screenshots/SAVER_7.png) |
+| `Cyber Fire` | ![Cyber Fire](docs/screenshots/SAVER_8.png) |
+| `Sonar Sweep` | ![Sonar Sweep](docs/screenshots/SAVER_9.png) |
+| `Pixel Matrix` | ![Pixel Matrix](docs/screenshots/SAVER_10.png) |
+| `RTA Studio` | ![RTA Studio](docs/screenshots/SAVER_11.png) |
+
+</details>
+
+---
+
+## Настройки
+
+| Общие | Звук / RTA | Погода и курсы |
+| :---: | :---: | :---: |
+| ![Общие](docs/screenshots/SETTINGS_0.png) | ![Звук и RTA](docs/screenshots/SETTINGS_1.png) | ![Погода](docs/screenshots/SETTINGS_2.png) |
+
+| Модули | Серверы |
+| :---: | :---: |
+| ![Модули](docs/screenshots/SETTINGS_3.png) | ![Серверы](docs/screenshots/SETTINGS_4.png) |
+
+---
+
+## Сборка и запуск
+
 ```bash
+git clone https://github.com/xanax01d/PulseBar.git
+cd PulseBar
 ./scripts/build_app.sh
+cp -R build/PulseBar.app /Applications/
+open -a /Applications/PulseBar.app
 ```
+
+### Требования и разрешения
+- **macOS 13.0+** (MacBook Pro с Touch Bar или Touch Bar Simulator)
+- **Права в Системных настройках:**
+  - *Запись звука / экрана* — для захвата системного аудио в `VIS` / `RTA Studio` (CoreAudio Process Tap)
+  - *Универсальный доступ (Accessibility)* — для реакции питомца (`PET`) на набор текста и шорткатов `APP`
+
+## Стек
+- **UI и мост к Touch Bar:** `Swift`, `SwiftUI`, `AppKit`, Objective-C (`TouchBarBridge` для приватного `DFRFoundation` Control Strip)
+- **DSP и аудио:** `CoreAudio` (Process Tap), `AudioToolbox`, `Accelerate` (`vDSP` DFT / FFT)
+- **Система:** `IOKit`, `CoreWLAN`, `Network`

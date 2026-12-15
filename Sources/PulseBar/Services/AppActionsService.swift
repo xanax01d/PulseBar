@@ -222,7 +222,7 @@ final class AppActionsService {
 
     private func shortLabel(_ name: String) -> String {
         let upper = name.uppercased()
-        return upper.count > 8 ? String(upper.prefix(8)) : upper
+        return upper.count > 16 ? String(upper.prefix(16)) : upper
     }
 
     private static func sendShortcut(keyCode: UInt16, flags: CGEventFlags) {

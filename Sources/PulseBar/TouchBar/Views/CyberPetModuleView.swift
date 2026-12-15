@@ -406,22 +406,23 @@ struct CyberPetModuleView: View {
 
     private func drawGhost(context: inout GraphicsContext, x: CGFloat, baseY: CGFloat, look: CGFloat, time: TimeInterval, isTyping: Bool, isPurring: Bool, isBlinking: Bool) {
         let glow: Color = isTyping ? .pink : .cyan
+        let bY = max(17.5, baseY)
         var ghost = Path()
-        ghost.move(to: CGPoint(x: x - 9, y: baseY - 3))
-        ghost.addLine(to: CGPoint(x: x - 9, y: baseY - 10))
-        ghost.addArc(center: CGPoint(x: x, y: baseY - 10), radius: 9, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-        ghost.addLine(to: CGPoint(x: x + 9, y: baseY - 3))
+        ghost.move(to: CGPoint(x: x - 7.5, y: bY - 2.5))
+        ghost.addLine(to: CGPoint(x: x - 7.5, y: bY - 9.0))
+        ghost.addArc(center: CGPoint(x: x, y: bY - 9.0), radius: 7.5, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+        ghost.addLine(to: CGPoint(x: x + 7.5, y: bY - 2.5))
         // Wavy bottom
-        let waveShift = CGFloat(sin(time * 8.0) * 1.2)
-        ghost.addLine(to: CGPoint(x: x + 4.5, y: baseY - 5 + waveShift))
-        ghost.addLine(to: CGPoint(x: x, y: baseY - 2.5 - waveShift))
-        ghost.addLine(to: CGPoint(x: x - 4.5, y: baseY - 5 + waveShift))
+        let waveShift = CGFloat(sin(time * 8.0) * 1.0)
+        ghost.addLine(to: CGPoint(x: x + 3.8, y: bY - 4.5 + waveShift))
+        ghost.addLine(to: CGPoint(x: x, y: bY - 2.0 - waveShift))
+        ghost.addLine(to: CGPoint(x: x - 3.8, y: bY - 4.5 + waveShift))
         ghost.closeSubpath()
 
         context.fill(ghost, with: .color(glow.opacity(0.28)))
         context.stroke(ghost, with: .color(glow), lineWidth: 1.5)
 
-        drawEyes(context: &context, cx: x + look, cy: baseY - 10.5, sep: 3.8, color: .white, isPurring: isPurring, isBlinking: isBlinking)
+        drawEyes(context: &context, cx: x + look, cy: bY - 9.5, sep: 3.4, color: .white, isPurring: isPurring, isBlinking: isBlinking)
     }
 
     private func drawAlien(context: inout GraphicsContext, x: CGFloat, baseY: CGFloat, facingRight: Bool, time: TimeInterval, isDancing: Bool) {
