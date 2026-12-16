@@ -194,16 +194,14 @@ struct CyberPetModuleView: View {
                             .font(fontManager.font(size: 8.5, bold: true))
                             .foregroundColor(.black.opacity(0.75))
                     }
-                    GeometryReader { barGeo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.black.opacity(0.25))
-                            Capsule()
-                                .fill(moodBarColor)
-                                .frame(width: max(2, barGeo.size.width * CGFloat(pet.mood / 100.0)))
-                        }
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.black.opacity(0.25))
+                        Capsule()
+                            .fill(moodBarColor)
+                            .frame(width: max(2, 40 * CGFloat(pet.mood / 100.0)))
                     }
-                    .frame(height: 2.5)
+                    .frame(width: 40, height: 2.5)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -345,8 +343,8 @@ struct CyberPetModuleView: View {
             drawAlien(context: &context, x: catX, baseY: baseY, facingRight: facingRight, time: time, isTyping: isTyping, isPurring: isPurring, isDancing: isDancing)
         }
 
-        // Typing sparks for all skins (including Ghost and Alien)
-        if isTyping {
+        // Typing sparks (excluded on dancing Alien skin)
+        if isTyping && skin != .alien {
             let leftSlam = pet.activeLeftPaw
             let hitX = leftSlam ? (catX - 8.2) : (catX + 8.2)
             let spark = CGRect(x: hitX - 3.5, y: size.height - 3.5, width: 7, height: 2.5)
