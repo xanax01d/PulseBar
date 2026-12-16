@@ -343,8 +343,8 @@ struct CyberPetModuleView: View {
             drawAlien(context: &context, x: catX, baseY: baseY, facingRight: facingRight, time: time, isTyping: isTyping, isPurring: isPurring, isDancing: isDancing)
         }
 
-        // Typing sparks (excluded on dancing Alien skin)
-        if isTyping && skin != .alien {
+        // Typing sparks for all skins
+        if isTyping {
             let leftSlam = pet.activeLeftPaw
             let hitX = leftSlam ? (catX - 8.2) : (catX + 8.2)
             let spark = CGRect(x: hitX - 3.5, y: size.height - 3.5, width: 7, height: 2.5)
@@ -537,12 +537,6 @@ struct CyberPetModuleView: View {
         let imgW: CGFloat = 18.5
         let topY = max(1.5, baseY - imgH)
         let rect = CGRect(x: x - imgW / 2, y: topY, width: imgW, height: imgH)
-
-        if isPurring || isTyping {
-            let auraColor: Color = isPurring ? .pink : .green
-            let aura = CGRect(x: x - 11, y: topY - 1, width: 22, height: imgH + 2)
-            context.stroke(Path(ellipseIn: aura), with: .color(auraColor.opacity(0.65)), lineWidth: 1.2)
-        }
 
         let swiftUIImage = Image(decorative: cgFrame, scale: 1.0)
         if !facingRight {
