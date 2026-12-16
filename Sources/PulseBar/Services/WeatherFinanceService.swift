@@ -11,6 +11,13 @@ struct PulseBarSettings: Codable {
     var screensaverEffect: String = ScreensaverEffect.plasmaWave.rawValue
     var feedbackMode: String = PulseFeedbackMode.hapticOnly.rawValue
     var enabledModes: [String] = []
+    var launchAtLogin: Bool = false
+    var idleSaverTimeout: Double = 30.0
+    var rtaPeakHold: Bool = true
+    var preferredTerminal: String = "Terminal"
+    var memeSFW: Bool = false
+    var globalHotKeyEnabled: Bool = true
+    var voiceDuckingEnabled: Bool = false
 
     init(
         weatherCity: String = "",
@@ -22,7 +29,14 @@ struct PulseBarSettings: Codable {
         themePreset: String = PulseThemePreset.neon.rawValue,
         screensaverEffect: String = ScreensaverEffect.plasmaWave.rawValue,
         feedbackMode: String = PulseFeedbackMode.hapticOnly.rawValue,
-        enabledModes: [String] = []
+        enabledModes: [String] = [],
+        launchAtLogin: Bool = false,
+        idleSaverTimeout: Double = 30.0,
+        rtaPeakHold: Bool = true,
+        preferredTerminal: String = "Terminal",
+        memeSFW: Bool = false,
+        globalHotKeyEnabled: Bool = true,
+        voiceDuckingEnabled: Bool = false
     ) {
         self.weatherCity = weatherCity
         self.pair1First = pair1First
@@ -34,6 +48,13 @@ struct PulseBarSettings: Codable {
         self.screensaverEffect = screensaverEffect
         self.feedbackMode = feedbackMode
         self.enabledModes = enabledModes
+        self.launchAtLogin = launchAtLogin
+        self.idleSaverTimeout = idleSaverTimeout
+        self.rtaPeakHold = rtaPeakHold
+        self.preferredTerminal = preferredTerminal
+        self.memeSFW = memeSFW
+        self.globalHotKeyEnabled = globalHotKeyEnabled
+        self.voiceDuckingEnabled = voiceDuckingEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -48,6 +69,13 @@ struct PulseBarSettings: Codable {
         screensaverEffect = try c.decodeIfPresent(String.self, forKey: .screensaverEffect) ?? ScreensaverEffect.plasmaWave.rawValue
         feedbackMode = try c.decodeIfPresent(String.self, forKey: .feedbackMode) ?? PulseFeedbackMode.hapticOnly.rawValue
         enabledModes = try c.decodeIfPresent([String].self, forKey: .enabledModes) ?? []
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        idleSaverTimeout = try c.decodeIfPresent(Double.self, forKey: .idleSaverTimeout) ?? 30.0
+        rtaPeakHold = try c.decodeIfPresent(Bool.self, forKey: .rtaPeakHold) ?? true
+        preferredTerminal = try c.decodeIfPresent(String.self, forKey: .preferredTerminal) ?? "Terminal"
+        memeSFW = try c.decodeIfPresent(Bool.self, forKey: .memeSFW) ?? false
+        globalHotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalHotKeyEnabled) ?? true
+        voiceDuckingEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceDuckingEnabled) ?? false
     }
 }
 
@@ -68,7 +96,8 @@ struct WeatherFinanceSnapshot {
 }
 
 final class WeatherFinanceService {
-    static let supportedCurrencies = ["BYN", "RUB", "USD", "EUR", "KZT", "UAH", "PLN", "GBP", "TRY", "CNY"]
+    static let cryptoCurrencies: Set<String> = ["BTC", "ETH", "TON"]
+    static let supportedCurrencies = ["BYN", "RUB", "USD", "EUR", "KZT", "UAH", "PLN", "GBP", "TRY", "CNY", "BTC", "ETH", "TON"]
     static let optionalCurrencies = ["Нет"] + supportedCurrencies
 
     static let settingsURL: URL = {
@@ -116,15 +145,16 @@ final class WeatherFinanceService {
         queue.async { [weak self] in
             guard let self = self else { return }
             let now = Date()
-            if !force && now.timeIntervalSince(self.lastFetch) < 180 && (self.cached.hasWeather || self.cached.hasRates) {
+            if !force && now.timeIntervalSince(self.lastFetch) < 180 && self.cached.hasWeather && self.cached.hasRates {
                 let snap = self.cached
                 DispatchQueue.main.async { completion(snap) }
                 return
             }
-            self.lastFetch = now
 
             let settings = self.loadSettings()
             let group = DispatchGroup()
+            var weatherOK = false
+            var ratesOK = false
 
             group.enter()
             self.fetchWeatherWttr(city: settings.weatherCity) { icon, temp in
@@ -132,6 +162,7 @@ final class WeatherFinanceService {
                     self.cached.weatherIcon = icon
                     self.cached.tempText = temp
                     self.cached.hasWeather = true
+                    weatherOK = true
                 }
                 group.leave()
             }
@@ -141,6 +172,7 @@ final class WeatherFinanceService {
                 if let rateText = rateText {
                     self.cached.rate1Text = rateText
                     self.cached.hasRates = true
+                    ratesOK = true
                 }
                 group.leave()
             }
@@ -148,15 +180,25 @@ final class WeatherFinanceService {
             if settings.pair2First != "Нет" && settings.pair2Second != "Нет" {
                 group.enter()
                 self.fetchHowMuchFirstInOneSecond(first: settings.pair2First, second: settings.pair2Second) { rateText in
-                    self.cached.rate2Text = rateText ?? ""
+                    if let rateText = rateText {
+                        self.cached.rate2Text = rateText
+                    }
                     group.leave()
                 }
             } else {
                 self.cached.rate2Text = ""
             }
 
-            group.notify(queue: .main) {
-                completion(self.cached)
+            group.notify(queue: self.queue) {
+                if weatherOK && ratesOK {
+                    self.lastFetch = Date()
+                } else {
+                    self.lastFetch = .distantPast
+                }
+                let snap = self.cached
+                DispatchQueue.main.async {
+                    completion(snap)
+                }
             }
         }
     }
@@ -209,7 +251,31 @@ final class WeatherFinanceService {
     private func fetchHowMuchFirstInOneSecond(first: String, second: String, completion: @escaping (String?) -> Void) {
         let f = first.uppercased()
         let s = second.uppercased()
-        guard let url = URL(string: "https://open.er-api.com/v6/latest/\(s)") else {
+
+        if f == s {
+            completion(Self.formatRate(1.0, first: f, second: s))
+            return
+        }
+
+        let fIsCrypto = Self.cryptoCurrencies.contains(f)
+        let sIsCrypto = Self.cryptoCurrencies.contains(s)
+
+        if fIsCrypto || sIsCrypto {
+            fetchCryptoRate(first: f, second: s, completion: completion)
+            return
+        }
+
+        fetchFiatRate(first: f, second: s) { val in
+            guard let val = val else {
+                completion(nil)
+                return
+            }
+            completion(Self.formatRate(val, first: f, second: s))
+        }
+    }
+
+    private func fetchFiatRate(first: String, second: String, completion: @escaping (Double?) -> Void) {
+        guard let url = URL(string: "https://open.er-api.com/v6/latest/\(second)") else {
             completion(nil)
             return
         }
@@ -221,19 +287,126 @@ final class WeatherFinanceService {
                 let data = data,
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let rates = json["rates"] as? [String: Any],
-                let val = rates[f] as? Double
+                let val = rates[first] as? Double
             else {
                 completion(nil)
                 return
             }
-            let firstSym = Self.symbol(for: f)
-            let secondSym = Self.symbol(for: s)
-            if val < 10 {
-                completion(String(format: "%.2f%@/%@", val, firstSym, secondSym))
-            } else {
-                completion(String(format: "%.1f%@/%@", val, firstSym, secondSym))
-            }
+            completion(val)
         }.resume()
+    }
+
+    private func fetchCryptoRate(first: String, second: String, completion: @escaping (String?) -> Void) {
+        // Compute USD price of both sides, then divide: firstInOneSecond = usdPerSecond / usdPerFirst
+        let group = DispatchGroup()
+        var usdPerFirst: Double?
+        var usdPerSecond: Double?
+
+        group.enter()
+        fetchUSDValue(of: first) { val in
+            usdPerFirst = val
+            group.leave()
+        }
+
+        group.enter()
+        fetchUSDValue(of: second) { val in
+            usdPerSecond = val
+            group.leave()
+        }
+
+        group.notify(queue: queue) {
+            guard let u1 = usdPerFirst, let u2 = usdPerSecond, u1 > 0 else {
+                completion(nil)
+                return
+            }
+            let ratio = u2 / u1
+            completion(Self.formatRate(ratio, first: first, second: second))
+        }
+    }
+
+    private func fetchUSDValue(of code: String, completion: @escaping (Double?) -> Void) {
+        let upper = code.uppercased()
+        if upper == "USD" {
+            completion(1.0)
+            return
+        }
+        if Self.cryptoCurrencies.contains(upper) {
+            fetchCryptoUSDPrice(symbol: upper, completion: completion)
+            return
+        }
+        // Fiat: 1 unit in USD = 1 / (fiat per 1 USD)
+        fetchFiatRate(first: upper, second: "USD") { fiatPerUSD in
+            guard let fiatPerUSD = fiatPerUSD, fiatPerUSD > 0 else {
+                completion(nil)
+                return
+            }
+            completion(1.0 / fiatPerUSD)
+        }
+    }
+
+    private func fetchCryptoUSDPrice(symbol: String, completion: @escaping (Double?) -> Void) {
+        let coinGeckoID: String
+        switch symbol.uppercased() {
+        case "BTC": coinGeckoID = "bitcoin"
+        case "ETH": coinGeckoID = "ethereum"
+        case "TON": coinGeckoID = "the-open-network"
+        default:
+            completion(nil)
+            return
+        }
+
+        if let url = URL(string: "https://api.coingecko.com/api/v3/simple/price?ids=\(coinGeckoID)&vs_currencies=usd") {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 6
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                if let data = data,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let entry = json[coinGeckoID] as? [String: Any],
+                   let usd = entry["usd"] as? Double,
+                   usd > 0 {
+                    completion(usd)
+                    return
+                }
+                self?.fetchBinanceUSDPrice(symbol: symbol, completion: completion)
+            }.resume()
+        } else {
+            fetchBinanceUSDPrice(symbol: symbol, completion: completion)
+        }
+    }
+
+    private func fetchBinanceUSDPrice(symbol: String, completion: @escaping (Double?) -> Void) {
+        let pair = "\(symbol.uppercased())USDT"
+        guard let url = URL(string: "https://api.binance.com/api/v3/ticker/price?symbol=\(pair)") else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 6
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let priceStr = json["price"] as? String,
+                  let price = Double(priceStr),
+                  price > 0 else {
+                completion(nil)
+                return
+            }
+            completion(price)
+        }.resume()
+    }
+
+    private static func formatRate(_ val: Double, first: String, second: String) -> String {
+        let firstSym = symbol(for: first)
+        let secondSym = symbol(for: second)
+        if val >= 1000 {
+            return String(format: "%.0f%@/%@", val, firstSym, secondSym)
+        } else if val >= 10 {
+            return String(format: "%.1f%@/%@", val, firstSym, secondSym)
+        } else if val >= 1 {
+            return String(format: "%.2f%@/%@", val, firstSym, secondSym)
+        } else {
+            return String(format: "%.4f%@/%@", val, firstSym, secondSym)
+        }
     }
 
     private static func symbol(for code: String) -> String {

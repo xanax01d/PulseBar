@@ -21,11 +21,17 @@ private final class AlienDanceSprite {
         }
 
         let count = CGImageSourceGetCount(src)
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 48,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ]
         var loaded: [Frame] = []
         var total = 0.0
 
         for i in 0..<count {
-            guard let cgImg = CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
+            guard let cgImg = CGImageSourceCreateThumbnailAtIndex(src, i, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
             let delay = Self.frameDuration(src: src, index: i)
             let keyed = Self.keyOutOuterBackground(cgImg) ?? cgImg
             loaded.append(Frame(image: keyed, duration: delay))
@@ -132,30 +138,77 @@ private final class AlienDanceSprite {
     }
 }
 
+private final class PetWalkState {
+    var walkX: CGFloat = 0.5
+    var walkDir: CGFloat = 1.0
+    var lastWalkTime: TimeInterval = 0
+
+    func step(now: TimeInterval, isPurring: Bool, isTyping: Bool, isDancing: Bool, petNormalizedX: CGFloat) -> (normX: CGFloat, facingRight: Bool) {
+        let dt = lastWalkTime == 0 ? 0 : min(0.1, max(0.0, now - lastWalkTime))
+        lastWalkTime = now
+
+        if isPurring {
+            let norm = min(0.9, max(0.1, petNormalizedX))
+            walkX = norm
+            return (norm, norm >= 0.5)
+        } else if isTyping || isDancing {
+            return (walkX, walkDir > 0)
+        } else {
+            walkX += walkDir * CGFloat(dt) * 0.06
+            if walkX >= 0.90 {
+                walkX = 0.90
+                walkDir = -1.0
+            } else if walkX <= 0.10 {
+                walkX = 0.10
+                walkDir = 1.0
+            }
+            return (walkX, walkDir > 0)
+        }
+    }
+}
+
 struct CyberPetModuleView: View {
     @ObservedObject var pet: CyberPetService
     @ObservedObject var spectrum: AudioSpectrumService
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
     @AppStorage("pulsebar.pet.skin") private var skinRaw: Int = CyberPetSkin.cat.rawValue
-    @State private var anchorX: CGFloat = 0.5
+    @State private var walkState = PetWalkState()
+    @State private var lastTapTime: TimeInterval = 0
+    @State private var lastTapX: CGFloat = 0
 
     private var skin: CyberPetSkin {
         CyberPetSkin(rawValue: skinRaw) ?? .cat
     }
 
     var body: some View {
+        let badgeAccent = themeManager.accent(for: skinBadgeColor)
         HStack(spacing: 8) {
             Button(action: cycleSkin) {
-                HStack(spacing: 4) {
-                    Text(skin.title)
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .foregroundColor(.black)
-                    Text("\(pet.totalTaps)")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(.black.opacity(0.75))
+                VStack(spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(skin.title)
+                            .font(fontManager.font(size: 9, bold: true))
+                            .foregroundColor(.black)
+                        Text("\(pet.totalTaps)")
+                            .font(fontManager.font(size: 8.5, bold: true))
+                            .foregroundColor(.black.opacity(0.75))
+                    }
+                    GeometryReader { barGeo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.black.opacity(0.25))
+                            Capsule()
+                                .fill(moodBarColor)
+                                .frame(width: max(2, barGeo.size.width * CGFloat(pet.mood / 100.0)))
+                        }
+                    }
+                    .frame(height: 2.5)
                 }
                 .padding(.horizontal, 7)
+                .padding(.vertical, 3)
                 .frame(height: 22)
-                .background(skinBadgeColor)
+                .background(badgeAccent)
                 .cornerRadius(5)
             }
             .buttonStyle(.plain)
@@ -163,8 +216,30 @@ struct CyberPetModuleView: View {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
+                    let isTyping = (t - pet.lastKeyTapTime) < 0.28
+                    let bass = spectrum.bands.prefix(6).reduce(0, +) / 6.0
+                    let isDancing = spectrum.peakLevel > 0.025 && !isTyping
+                    let isPurring = pet.isPurring || (t - pet.lastPetTime) < 0.35
+                    let walk = walkState.step(
+                        now: t,
+                        isPurring: isPurring,
+                        isTyping: isTyping,
+                        isDancing: isDancing,
+                        petNormalizedX: pet.petNormalizedX
+                    )
                     Canvas { context, size in
-                        drawScene(context: &context, size: size, time: t)
+                        drawScene(
+                            context: &context,
+                            size: size,
+                            time: t,
+                            normX: walk.normX,
+                            facingRight: walk.facingRight,
+                            isTyping: isTyping,
+                            isDancing: isDancing,
+                            isPurring: isPurring,
+                            bass: bass,
+                            accent: badgeAccent
+                        )
                     }
                 }
                 .background(Color.black)
@@ -174,7 +249,16 @@ struct CyberPetModuleView: View {
                         onTouchDown: { x in
                             let w = max(1, geo.size.width)
                             let norm = min(0.9, max(0.1, x / w))
-                            pet.handlePetting(normalizedX: norm)
+                            let now = Date.timeIntervalSinceReferenceDate
+                            if now - lastTapTime < 0.35 && abs(x - lastTapX) < 36 {
+                                lastTapTime = 0
+                                let snack = (skin == .cat || skin == .duck) ? "🐟" : "🍪"
+                                pet.feed(atNormalizedX: norm, snack: snack)
+                            } else {
+                                lastTapTime = now
+                                lastTapX = x
+                                pet.handlePetting(normalizedX: norm)
+                            }
                         },
                         onTouchMove: { x in
                             let w = max(1, geo.size.width)
@@ -186,6 +270,12 @@ struct CyberPetModuleView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: 28)
         }
+    }
+
+    private var moodBarColor: Color {
+        if pet.mood >= 60 { return .black.opacity(0.75) }
+        if pet.mood >= 25 { return .orange }
+        return .red
     }
 
     private var skinBadgeColor: Color {
@@ -205,47 +295,27 @@ struct CyberPetModuleView: View {
         skinRaw = all[(idx + 1) % all.count].rawValue
     }
 
-    private func drawScene(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        let now = time
-        let isTyping = (now - pet.lastKeyTapTime) < 0.28
-        let bass = spectrum.bands.prefix(6).reduce(0, +) / 6.0
-        let isDancing = spectrum.peakLevel > 0.025 && !isTyping
-        let isPurring = pet.isPurring || (now - pet.lastPetTime) < 0.35
-
+    private func drawScene(
+        context: inout GraphicsContext,
+        size: CGSize,
+        time: TimeInterval,
+        normX: CGFloat,
+        facingRight: Bool,
+        isTyping: Bool,
+        isDancing: Bool,
+        isPurring: Bool,
+        bass: Float,
+        accent: Color
+    ) {
         let floorAlpha = 0.22 + Double(min(1.0, bass)) * 0.55
-        let floorColor = skinBadgeColor
+        let floorColor = accent
         let floorRect = CGRect(x: 0, y: size.height - 2, width: size.width, height: 1.5)
         context.fill(Path(floorRect), with: .color(floorColor.opacity(floorAlpha)))
-
-        let dt = pet.lastWalkTime == 0 ? 0 : min(0.1, max(0.0, now - pet.lastWalkTime))
-        pet.lastWalkTime = now
-
-        let normX: CGFloat
-        let facingRight: Bool
-        if isPurring {
-            normX = min(0.9, max(0.1, pet.petNormalizedX))
-            pet.walkX = normX
-            facingRight = normX >= 0.5
-        } else if isTyping || isDancing {
-            normX = pet.walkX
-            facingRight = pet.walkDir > 0
-        } else {
-            pet.walkX += pet.walkDir * CGFloat(dt) * 0.06
-            if pet.walkX >= 0.90 {
-                pet.walkX = 0.90
-                pet.walkDir = -1.0
-            } else if pet.walkX <= 0.10 {
-                pet.walkX = 0.10
-                pet.walkDir = 1.0
-            }
-            normX = pet.walkX
-            facingRight = pet.walkDir > 0
-        }
 
         let catX = max(18, min(size.width - 18, normX * size.width))
         let bounceY: CGFloat
         if skin == .alien {
-            bounceY = isDancing ? -CGFloat(min(1.0, bass)) * 1.2 : 0
+            bounceY = isPurring ? CGFloat(sin(time * 18.0) * 0.6) : (isDancing ? -CGFloat(min(1.0, bass)) * 1.2 : 0)
         } else if isDancing {
             bounceY = -CGFloat(min(1.0, bass * 1.1)) * 2.2 - CGFloat(abs(sin(time * 7.5)) * 0.8)
         } else if isPurring {
@@ -272,15 +342,27 @@ struct CyberPetModuleView: View {
         case .ghost:
             drawGhost(context: &context, x: catX, baseY: baseY, look: lookOffset, time: time, isTyping: isTyping, isPurring: isPurring, isBlinking: isBlinking)
         case .alien:
-            drawAlien(context: &context, x: catX, baseY: baseY, facingRight: facingRight, time: time, isDancing: isDancing)
+            drawAlien(context: &context, x: catX, baseY: baseY, facingRight: facingRight, time: time, isTyping: isTyping, isPurring: isPurring, isDancing: isDancing)
         }
 
-        // Paws / impact spark for typing (not for ghost or dancing alien)
-        if isTyping && skin != .ghost && skin != .alien {
+        // Typing sparks for all skins (including Ghost and Alien)
+        if isTyping {
             let leftSlam = pet.activeLeftPaw
             let hitX = leftSlam ? (catX - 8.2) : (catX + 8.2)
             let spark = CGRect(x: hitX - 3.5, y: size.height - 3.5, width: 7, height: 2.5)
             context.fill(Path(ellipseIn: spark), with: .color(floorColor.opacity(0.9)))
+        }
+
+        // Floating snack on double-tap feed
+        let feedAge = time - pet.lastFeedTime
+        if pet.lastFeedTime > 0 && feedAge >= 0 && feedAge < 1.15 {
+            let progress = feedAge / 1.15
+            let fx = catX + CGFloat(sin(feedAge * 8.0) * 3.0)
+            let fy = baseY - 8 - CGFloat(progress) * 14
+            let snackText = Text(pet.feedSnackEmoji)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(1.0 - progress))
+            context.draw(snackText, at: CGPoint(x: fx, y: fy))
         }
 
         // Floating hearts / notes
@@ -289,7 +371,7 @@ struct CyberPetModuleView: View {
                 let phase = (time * 1.4 + Double(h) * 0.33).truncatingRemainder(dividingBy: 1.0)
                 let hx = catX + CGFloat(h == 0 ? -18 : (h == 1 ? 18 : -24)) + CGFloat(sin(time * 5 + Double(h)) * 2.5)
                 let hy = baseY - 6 - CGFloat(phase) * 12
-                let heart = Text("♥").font(.system(size: 8)).foregroundColor(.pink.opacity(1.0 - phase))
+                let heart = Text("♥").font(fontManager.font(size: 8, bold: true)).foregroundColor(.pink.opacity(1.0 - phase))
                 context.draw(heart, at: CGPoint(x: hx, y: hy))
             }
         } else if isDancing {
@@ -297,7 +379,7 @@ struct CyberPetModuleView: View {
                 let phase = (time * 1.1 + Double(n) * 0.5).truncatingRemainder(dividingBy: 1.0)
                 let nx = catX + CGFloat(n == 0 ? -17 : 17)
                 let ny = baseY - 6 - CGFloat(phase) * 11
-                let note = Text(n == 0 ? "♪" : "♫").font(.system(size: 8, weight: .bold)).foregroundColor(floorColor.opacity(1.0 - phase))
+                let note = Text(n == 0 ? "♪" : "♫").font(fontManager.font(size: 8, bold: true)).foregroundColor(floorColor.opacity(1.0 - phase))
                 context.draw(note, at: CGPoint(x: nx, y: ny))
             }
         }
@@ -420,7 +502,7 @@ struct CyberPetModuleView: View {
     }
 
     private func drawGhost(context: inout GraphicsContext, x: CGFloat, baseY: CGFloat, look: CGFloat, time: TimeInterval, isTyping: Bool, isPurring: Bool, isBlinking: Bool) {
-        let glow: Color = isTyping ? .pink : .cyan
+        let glow: Color = isPurring ? .mint : (isTyping ? .pink : .cyan)
         let bY = max(17.5, baseY)
         var ghost = Path()
         ghost.move(to: CGPoint(x: x - 7.5, y: bY - 2.5))
@@ -428,20 +510,28 @@ struct CyberPetModuleView: View {
         ghost.addArc(center: CGPoint(x: x, y: bY - 9.0), radius: 7.5, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
         ghost.addLine(to: CGPoint(x: x + 7.5, y: bY - 2.5))
         // Wavy bottom
-        let waveShift = CGFloat(sin(time * 8.0) * 1.0)
+        let waveShift = CGFloat(sin(time * (isTyping ? 16.0 : 8.0)) * (isTyping ? 1.4 : 1.0))
         ghost.addLine(to: CGPoint(x: x + 3.8, y: bY - 4.5 + waveShift))
         ghost.addLine(to: CGPoint(x: x, y: bY - 2.0 - waveShift))
         ghost.addLine(to: CGPoint(x: x - 3.8, y: bY - 4.5 + waveShift))
         ghost.closeSubpath()
 
-        context.fill(ghost, with: .color(glow.opacity(0.28)))
-        context.stroke(ghost, with: .color(glow), lineWidth: 1.5)
+        context.fill(ghost, with: .color(glow.opacity(isPurring ? 0.42 : 0.28)))
+        context.stroke(ghost, with: .color(glow), lineWidth: isTyping ? 1.8 : 1.5)
+
+        if isTyping {
+            let leftSlam = pet.activeLeftPaw
+            let lHand = CGRect(x: x - 11.0, y: leftSlam ? (bY - 3.0) : (bY - 7.0), width: 3.5, height: 3.5)
+            let rHand = CGRect(x: x + 7.5, y: !leftSlam ? (bY - 3.0) : (bY - 7.0), width: 3.5, height: 3.5)
+            context.fill(Path(ellipseIn: lHand), with: .color(glow.opacity(0.85)))
+            context.fill(Path(ellipseIn: rHand), with: .color(glow.opacity(0.85)))
+        }
 
         drawEyes(context: &context, cx: x + look, cy: bY - 9.5, sep: 3.4, color: .white, isPurring: isPurring, isBlinking: isBlinking)
     }
 
-    private func drawAlien(context: inout GraphicsContext, x: CGFloat, baseY: CGFloat, facingRight: Bool, time: TimeInterval, isDancing: Bool) {
-        let speed = isDancing ? 1.45 : 1.0
+    private func drawAlien(context: inout GraphicsContext, x: CGFloat, baseY: CGFloat, facingRight: Bool, time: TimeInterval, isTyping: Bool, isPurring: Bool, isDancing: Bool) {
+        let speed = isTyping ? 1.85 : (isDancing ? 1.45 : (isPurring ? 1.25 : 1.0))
         guard let cgFrame = AlienDanceSprite.shared.frame(at: time, speedMultiplier: speed) else {
             return
         }
@@ -449,6 +539,13 @@ struct CyberPetModuleView: View {
         let imgW: CGFloat = 18.5
         let topY = max(1.5, baseY - imgH)
         let rect = CGRect(x: x - imgW / 2, y: topY, width: imgW, height: imgH)
+
+        if isPurring || isTyping {
+            let auraColor: Color = isPurring ? .pink : .green
+            let aura = CGRect(x: x - 11, y: topY - 1, width: 22, height: imgH + 2)
+            context.stroke(Path(ellipseIn: aura), with: .color(auraColor.opacity(0.65)), lineWidth: 1.2)
+        }
+
         let swiftUIImage = Image(decorative: cgFrame, scale: 1.0)
         if !facingRight {
             var flipped = context

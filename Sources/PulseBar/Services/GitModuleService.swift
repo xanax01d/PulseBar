@@ -6,11 +6,20 @@ struct GitRepoSnapshot {
     var branch: String = "-"
     var dirtyCount: Int = 0
     var aheadCount: Int = 0
+    var behindCount: Int = 0
+    var stashCount: Int = 0
+    var recentBranches: [String] = []
     var statusMessage: String = ""
+    var isError: Bool = false
     var isBusy: Bool = false
 }
 
 final class GitModuleService: ObservableObject {
+    static let customRootsURL: URL = {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent(".config/pulsebar/git_roots.json")
+    }()
+
     @Published var snapshot = GitRepoSnapshot()
 
     private let queue = DispatchQueue(label: "com.pulsebar.git", qos: .utility)
@@ -38,9 +47,13 @@ final class GitModuleService: ObservableObject {
                 self.selectedIndex = 0
             }
             let path = self.discoveredRepos[self.selectedIndex]
-            let snap = self.readStatus(at: path, previousMsg: self.snapshot.statusMessage)
+            let prevMsg = self.snapshot.statusMessage
+            let prevErr = self.snapshot.isError
+            let snap = self.readStatus(at: path, previousMsg: prevMsg, isError: prevErr)
             DispatchQueue.main.async {
-                self.snapshot = snap
+                if !self.snapshot.isBusy {
+                    self.snapshot = snap
+                }
             }
         }
     }
@@ -54,11 +67,19 @@ final class GitModuleService: ObservableObject {
             guard !self.discoveredRepos.isEmpty else { return }
             self.selectedIndex = (self.selectedIndex + 1) % self.discoveredRepos.count
             let path = self.discoveredRepos[self.selectedIndex]
-            let snap = self.readStatus(at: path, previousMsg: "")
+            let snap = self.readStatus(at: path, previousMsg: "", isError: false)
             DispatchQueue.main.async {
                 self.snapshot = snap
             }
         }
+    }
+
+    func cycleBranch() {
+        let path = snapshot.repoPath
+        let current = snapshot.branch
+        let branches = snapshot.recentBranches.filter { $0 != current }
+        guard !path.isEmpty, !snapshot.isBusy, let nextBranch = branches.first else { return }
+        runGitAction(["checkout", nextBranch], label: "BR \(nextBranch)")
     }
 
     func runGitAction(_ args: [String], label: String) {
@@ -67,47 +88,115 @@ final class GitModuleService: ObservableObject {
 
         DispatchQueue.main.async {
             self.snapshot.isBusy = true
+            self.snapshot.isError = false
             self.snapshot.statusMessage = label + "..."
         }
 
         queue.async { [weak self] in
             guard let self = self else { return }
             let res = self.execGit(args, in: path)
-            let msg = res.exitCode == 0 ? "\(label) OK" : "ERR"
-            var snap = self.readStatus(at: path, previousMsg: msg)
+            let isErr = res.exitCode != 0
+            let msg: String
+            if isErr {
+                msg = Self.conciseError(from: res.stderr.isEmpty ? res.stdout : res.stderr)
+            } else {
+                msg = "\(label) OK"
+            }
+            var snap = self.readStatus(at: path, previousMsg: msg, isError: isErr)
             snap.isBusy = false
             DispatchQueue.main.async {
                 self.snapshot = snap
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+            let clearDelay: TimeInterval = isErr ? 4.5 : 2.8
+            DispatchQueue.main.asyncAfter(deadline: .now() + clearDelay) {
                 if self.snapshot.statusMessage == msg {
                     self.snapshot.statusMessage = ""
+                    self.snapshot.isError = false
                 }
             }
         }
     }
 
+    private func loadCustomRoots() -> [String] {
+        guard
+            let data = try? Data(contentsOf: Self.customRootsURL),
+            let paths = try? JSONDecoder().decode([String].self, from: data)
+        else {
+            return []
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return paths.map { raw in
+            if raw.hasPrefix("~/") {
+                return home + String(raw.dropFirst(1))
+            }
+            return raw
+        }
+    }
+
     private func scanRepos() -> [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let roots = [
+        let defaultRoots = [
             "\(home)/Documents/projects",
             "\(home)/Projects",
             "\(home)/Developer",
             "\(home)/Documents"
         ]
+        let allRoots = loadCustomRoots() + defaultRoots
         var found: [(path: String, mtime: Date)] = []
+        var seenPaths = Set<String>()
         let fm = FileManager.default
 
-        for root in roots {
-            guard let items = try? fm.contentsOfDirectory(atPath: root) else { continue }
-            for item in items {
-                let full = "\(root)/\(item)"
-                let gitDir = "\(full)/.git"
-                if fm.fileExists(atPath: gitDir) {
-                    let attrs = try? fm.attributesOfItem(atPath: "\(gitDir)/index")
-                    let mtime = (attrs?[.modificationDate] as? Date) ?? .distantPast
-                    if !found.contains(where: { $0.path == full }) {
-                        found.append((full, mtime))
+        func checkRepo(at dirPath: String) {
+            let normalized = (dirPath as NSString).standardizingPath
+            guard !seenPaths.contains(normalized) else { return }
+            let gitPath = "\(normalized)/.git"
+            guard fm.fileExists(atPath: gitPath) else { return }
+
+            var mtime = Date.distantPast
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: gitPath, isDirectory: &isDir) {
+                if isDir.boolValue {
+                    let attrs = try? fm.attributesOfItem(atPath: "\(gitPath)/index")
+                    mtime = (attrs?[.modificationDate] as? Date) ?? .distantPast
+                } else if let content = try? String(contentsOfFile: gitPath, encoding: .utf8),
+                          let line = content.split(separator: "\n").first,
+                          line.hasPrefix("gitdir:") {
+                    let target = line.replacingOccurrences(of: "gitdir:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resolved = target.hasPrefix("/") ? target : "\(normalized)/\(target)"
+                    let attrs = try? fm.attributesOfItem(atPath: "\(resolved)/index")
+                    mtime = (attrs?[.modificationDate] as? Date) ?? .distantPast
+                }
+            }
+            if mtime == .distantPast {
+                let attrs = try? fm.attributesOfItem(atPath: normalized)
+                mtime = (attrs?[.modificationDate] as? Date) ?? .distantPast
+            }
+
+            seenPaths.insert(normalized)
+            found.append((normalized, mtime))
+        }
+
+        for root in allRoots {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { continue }
+            checkRepo(at: root)
+
+            guard let level1 = try? fm.contentsOfDirectory(atPath: root) else { continue }
+            for item1 in level1 where !item1.hasPrefix(".") {
+                let path1 = "\(root)/\(item1)"
+                var d1: ObjCBool = false
+                guard fm.fileExists(atPath: path1, isDirectory: &d1), d1.boolValue else { continue }
+                checkRepo(at: path1)
+
+                // Depth 2 nested discovery
+                if !fm.fileExists(atPath: "\(path1)/.git"),
+                   let level2 = try? fm.contentsOfDirectory(atPath: path1) {
+                    for item2 in level2 where !item2.hasPrefix(".") {
+                        let path2 = "\(path1)/\(item2)"
+                        var d2: ObjCBool = false
+                        if fm.fileExists(atPath: path2, isDirectory: &d2), d2.boolValue {
+                            checkRepo(at: path2)
+                        }
                     }
                 }
             }
@@ -115,19 +204,32 @@ final class GitModuleService: ObservableObject {
         return found.sorted(by: { $0.mtime > $1.mtime }).map { $0.path }
     }
 
-    private func readStatus(at path: String, previousMsg: String) -> GitRepoSnapshot {
+    private func readStatus(at path: String, previousMsg: String, isError: Bool) -> GitRepoSnapshot {
         let name = URL(fileURLWithPath: path).lastPathComponent
         let branchRes = execGit(["rev-parse", "--abbrev-ref", "HEAD"], in: path)
-        let branch = branchRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let branch = branchRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let statusRes = execGit(["status", "--porcelain"], in: path)
-        let lines = statusRes.output.split(separator: "\n", omittingEmptySubsequences: true)
+        let lines = statusRes.stdout.split(separator: "\n", omittingEmptySubsequences: true)
 
         var ahead = 0
-        let revRes = execGit(["rev-list", "--count", "@{u}..HEAD"], in: path)
+        var behind = 0
+        let revRes = execGit(["rev-list", "--left-right", "--count", "@{u}...HEAD"], in: path)
         if revRes.exitCode == 0 {
-            ahead = Int(revRes.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            let parts = revRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: { $0.isWhitespace })
+            if parts.count == 2 {
+                behind = Int(parts[0]) ?? 0
+                ahead = Int(parts[1]) ?? 0
+            }
         }
+
+        let stashRes = execGit(["stash", "list"], in: path)
+        let stashLines = stashRes.stdout.split(separator: "\n", omittingEmptySubsequences: true)
+
+        let branchesRes = execGit(["for-each-ref", "--sort=-committerdate", "--count=6", "--format=%(refname:short)", "refs/heads/"], in: path)
+        let recentBranches = branchesRes.stdout
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
 
         return GitRepoSnapshot(
             repoName: name,
@@ -135,27 +237,54 @@ final class GitModuleService: ObservableObject {
             branch: branch.isEmpty ? "HEAD" : branch,
             dirtyCount: lines.count,
             aheadCount: ahead,
+            behindCount: behind,
+            stashCount: stashLines.count,
+            recentBranches: recentBranches,
             statusMessage: previousMsg,
+            isError: isError,
             isBusy: false
         )
     }
 
-    private func execGit(_ args: [String], in dir: String) -> (exitCode: Int32, output: String) {
+    private func execGit(_ args: [String], in dir: String) -> (exitCode: Int32, stdout: String, stderr: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         proc.arguments = args
         proc.currentDirectoryURL = URL(fileURLWithPath: dir)
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
         do {
             try proc.run()
+            var errData = Data()
+            let group = DispatchGroup()
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.wait()
             proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let str = String(data: data, encoding: .utf8) ?? ""
-            return (proc.terminationStatus, str)
+
+            let outStr = String(data: outData, encoding: .utf8) ?? ""
+            let errStr = String(data: errData, encoding: .utf8) ?? ""
+            return (proc.terminationStatus, outStr, errStr)
         } catch {
-            return (1, "")
+            return (1, "", error.localizedDescription)
         }
+    }
+
+    private static func conciseError(from text: String) -> String {
+        let lines = text
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let preferred = lines.first(where: { $0.lowercased().hasPrefix("fatal:") || $0.lowercased().hasPrefix("error:") }) ?? lines.first ?? "ERR"
+        let cleaned = preferred
+            .replacingOccurrences(of: "fatal: ", with: "")
+            .replacingOccurrences(of: "error: ", with: "")
+        return cleaned.count > 26 ? String(cleaned.prefix(25)) + "…" : cleaned
     }
 }

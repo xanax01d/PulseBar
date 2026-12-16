@@ -108,6 +108,7 @@ final class TouchBarState: ObservableObject {
     @Published var downloadRadar = DownloadRadarSnapshot()
     @Published var isIdleSaverActive: Bool = false
     @Published var idleSaverEnabled: Bool = true
+    @Published var idleSaverTimeout: Double = 30.0
     @Published var screensaverEffect: ScreensaverEffect = .plasmaWave
     var lastInteractionDate: Date = Date()
 
@@ -135,10 +136,14 @@ struct PulseMainTouchBarView: View {
     var onMusicNext: () -> Void
     var onMusicPrev: () -> Void
     var onMusicSeek: (TimeInterval) -> Void
+    var onMusicToggleLike: () -> Void
+    var onMusicToggleShuffle: () -> Void
+    var onMusicToggleRepeat: () -> Void
     var onBluetoothCycleOutput: () -> Void
     var onMixerSetVolume: (String, Double) -> Void
     var onMixerToggleMute: (String, Bool) -> Void
     var onVPNRefresh: () -> Void
+    var onVPNToggle: () -> Void
     var onServersRefresh: () -> Void
     var onToggleNotificationsDrawer: () -> Void
     var onActivateApp: (String) -> Void
@@ -147,10 +152,10 @@ struct PulseMainTouchBarView: View {
     var onCancelDownload: () -> Void
     var onOpenDownloadedFile: (URL) -> Void
     var onRevealDownloadedFile: (URL) -> Void
+    var onDownloadToggleFormat: () -> Void
 
     @State private var isMenuOpen = false
     @State private var showRatesInsteadOfWeather = false
-    @State private var idlePulse = false
 
     var body: some View {
         Group {
@@ -278,7 +283,10 @@ struct PulseMainTouchBarView: View {
                             onPlayPause: onMusicPlayPause,
                             onNext: onMusicNext,
                             onPrevious: onMusicPrev,
-                            onSeek: onMusicSeek
+                            onSeek: onMusicSeek,
+                            onToggleLike: onMusicToggleLike,
+                            onToggleShuffle: onMusicToggleShuffle,
+                            onToggleRepeat: onMusicToggleRepeat
                         )
                     case .bluetooth:
                         BluetoothModuleView(
@@ -292,7 +300,7 @@ struct PulseMainTouchBarView: View {
                             onToggleMute: onMixerToggleMute
                         )
                     case .vpn:
-                        VPNModuleView(snapshot: state.vpnSnapshot, onRefresh: onVPNRefresh)
+                        VPNModuleView(snapshot: state.vpnSnapshot, onRefresh: onVPNRefresh, onToggleVPN: onVPNToggle)
                     case .servers:
                         ServersModuleView(servers: state.serverStatuses, onRefresh: onServersRefresh)
                     case .notifications:
@@ -313,7 +321,8 @@ struct PulseMainTouchBarView: View {
                             onStartDownload: onStartDownload,
                             onCancelDownload: onCancelDownload,
                             onOpenFile: onOpenDownloadedFile,
-                            onRevealFile: onRevealDownloadedFile
+                            onRevealFile: onRevealDownloadedFile,
+                            onToggleFormat: onDownloadToggleFormat
                         )
                     case .visualizer:
                         VisualizerModuleView(
@@ -494,6 +503,15 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
         if let eff = ScreensaverEffect(rawValue: settings.screensaverEffect) {
             state.screensaverEffect = eff
         }
+        state.idleSaverTimeout = settings.idleSaverTimeout
+        state.idleSaverEnabled = settings.idleSaverTimeout > 0
+        UserDefaults.standard.set(settings.rtaPeakHold, forKey: "pulsebar.rta.peakHold")
+        UserDefaults.standard.set(settings.preferredTerminal, forKey: "pulsebar.preferredTerminal")
+        UserDefaults.standard.set(settings.memeSFW, forKey: "pulsebar.meme.sfw")
+        UserDefaults.standard.set(settings.voiceDuckingEnabled, forKey: "pulsebar.mixer.voiceDucking")
+        if !PulseThemeManager.shared.visibleModes.contains(context.currentMode) {
+            context.selectManualMode(PulseThemeManager.shared.visibleModes.first ?? .hud)
+        }
         weatherFinanceService.saveSettings(settings)
         weatherFinanceService.fetchIfNeeded(force: true) { [weak self] snap in
             self?.state.weatherFinance = snap
@@ -648,7 +666,7 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
 
         sleepPrivacyService.tick()
 
-        if state.idleSaverEnabled && !state.isIdleSaverActive && Date().timeIntervalSince(state.lastInteractionDate) >= 30.0 {
+        if state.idleSaverEnabled && state.idleSaverTimeout > 0 && !state.isIdleSaverActive && Date().timeIntervalSince(state.lastInteractionDate) >= state.idleSaverTimeout {
             withAnimation(.easeInOut(duration: 0.4)) {
                 state.isIdleSaverActive = true
             }
@@ -724,8 +742,10 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
         case .git:
             gitService.refresh()
         case .meme:
+            let power = PulseHardwareSensors.readSnapshot()
             state.hudSnapshot = hudService.sample()
-            state.powerSnapshot = PulseHardwareSensors.readSnapshot()
+            state.powerSnapshot = power
+            context.evaluateTelemetry(cpuTemp: power.cpuTempCelsius, watts: power.batteryWatts, fanRPM: Int(power.fan1RPM))
             storageWiFiService.fetchSnapshot { [weak self] snap in
                 self?.state.storageWiFi = snap
             }
@@ -787,6 +807,18 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                     guard let self = self else { return }
                     self.musicService.seek(app: self.state.musicSnapshot.activeApp, to: seconds)
                 },
+                onMusicToggleLike: { [weak self] in
+                    guard let self = self else { return }
+                    self.musicService.toggleLike(app: self.state.musicSnapshot.activeApp)
+                },
+                onMusicToggleShuffle: { [weak self] in
+                    guard let self = self else { return }
+                    self.musicService.toggleShuffle(app: self.state.musicSnapshot.activeApp)
+                },
+                onMusicToggleRepeat: { [weak self] in
+                    guard let self = self else { return }
+                    self.musicService.toggleRepeat(app: self.state.musicSnapshot.activeApp)
+                },
                 onBluetoothCycleOutput: { [weak self] in
                     guard let self = self else { return }
                     self.bluetoothService.cycleAudioOutput(devices: self.state.bluetoothSnapshot.audioOutputs)
@@ -806,6 +838,13 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                 onVPNRefresh: { [weak self] in
                     self?.vpnService.fetchSnapshot(forceRefresh: true) { snap in
                         self?.state.vpnSnapshot = snap
+                    }
+                },
+                onVPNToggle: { [weak self] in
+                    VPNRadarService.togglePrimaryVPN { _ in
+                        self?.vpnService.fetchSnapshot(forceRefresh: true) { snap in
+                            self?.state.vpnSnapshot = snap
+                        }
                     }
                 },
                 onServersRefresh: { [weak self] in
@@ -858,6 +897,12 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                 },
                 onRevealDownloadedFile: { [weak self] url in
                     self?.downloaderService.revealInFinder(url)
+                },
+                onDownloadToggleFormat: { [weak self] in
+                    self?.downloaderService.toggleFormat()
+                    self?.downloaderService.fetchSnapshot { snap in
+                        self?.state.downloadRadar = snap
+                    }
                 }
             )
         )
@@ -884,10 +929,15 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
         hostingView.onRightZoneSwipe = { [weak self] isNext in
             guard let self = self else { return }
             PulseFeedbackService.shared.playSwipe()
-            if isNext {
-                self.musicService.nextTrack(app: self.state.musicSnapshot.activeApp)
+            if self.state.musicSnapshot.isPlaying || self.context.currentMode == .music {
+                if isNext {
+                    self.musicService.nextTrack(app: self.state.musicSnapshot.activeApp)
+                } else {
+                    self.musicService.previousTrack(app: self.state.musicSnapshot.activeApp)
+                }
             } else {
-                self.musicService.previousTrack(app: self.state.musicSnapshot.activeApp)
+                self.context.cycleMode(forward: isNext)
+                self.updateMetrics()
             }
         }
         hostingView.translatesAutoresizingMaskIntoConstraints = false

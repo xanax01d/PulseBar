@@ -1,3 +1,5 @@
+import ApplicationServices
+import AppKit
 import SwiftUI
 
 struct AppActionsModuleView: View {
@@ -15,9 +17,30 @@ struct AppActionsModuleView: View {
                 .cornerRadius(5)
                 .fixedSize()
 
+            if !AXIsProcessTrusted() {
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }) {
+                    Text("⚠️ AX")
+                        .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                        .foregroundColor(.yellow)
+                        .padding(.horizontal, 5)
+                        .frame(height: 22)
+                        .background(Color.yellow.opacity(0.16))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+            }
+
             ForEach(profile.actions.prefix(6)) { action in
                 let tint = color(for: action.tint)
-                Button(action: action.perform) {
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    action.perform()
+                }) {
                     HStack(spacing: 4) {
                         Image(systemName: action.icon)
                             .font(.system(size: 10, weight: .bold))

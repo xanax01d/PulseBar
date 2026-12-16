@@ -9,12 +9,22 @@ struct SystemHUDSnapshot {
     var ramPercent: Double = 0
     var netDownBytesPerSec: Double = 0
     var netUpBytesPerSec: Double = 0
+    var loadAvg1: Double = 0
+    var loadAvg5: Double = 0
+    var loadAvg15: Double = 0
+    var swapUsedGB: Double = 0
+    var swapTotalGB: Double = 0
+    var topProcessName: String = ""
+    var topProcessCPU: Double = 0
 }
 
 final class SystemHUDService {
     private var prevCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
-    private var prevNetBytes: (rx: UInt64, tx: UInt64, time: Date)?
+    private var prevIfBytes: [String: (rx: UInt32, tx: UInt32)] = [:]
+    private var prevNetTime: Date?
     private var history: [Double] = Array(repeating: 0, count: 24)
+    private var lastTopProcTime: Date = .distantPast
+    private var cachedTopProc: (name: String, cpu: Double) = ("", 0)
 
     func sample() -> SystemHUDSnapshot {
         var snap = SystemHUDSnapshot()
@@ -33,6 +43,19 @@ final class SystemHUDService {
         let net = readNetworkSpeed()
         snap.netDownBytesPerSec = net.down
         snap.netUpBytesPerSec = net.up
+
+        let load = readLoadAverage()
+        snap.loadAvg1 = load.0
+        snap.loadAvg5 = load.1
+        snap.loadAvg15 = load.2
+
+        let swap = readSwapUsage()
+        snap.swapUsedGB = swap.usedGB
+        snap.swapTotalGB = swap.totalGB
+
+        let topProc = readTopProcessCached()
+        snap.topProcessName = topProc.name
+        snap.topProcessCPU = topProc.cpu
 
         return snap
     }
@@ -115,8 +138,7 @@ final class SystemHUDService {
         }
         defer { freeifaddrs(ifaddr) }
 
-        var totalRx: UInt64 = 0
-        var totalTx: UInt64 = 0
+        var currentIfBytes: [String: (rx: UInt32, tx: UInt32)] = [:]
 
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
         while let current = ptr {
@@ -126,10 +148,15 @@ final class SystemHUDService {
 
             if isUp && !isLoopback, let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK) {
                 let name = String(cString: current.pointee.ifa_name)
-                if name.hasPrefix("en") || name.hasPrefix("utun") == false && name.hasPrefix("pdp_ip") {
+                if name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip") {
                     if let data = current.pointee.ifa_data?.assumingMemoryBound(to: if_data.self) {
-                        totalRx += UInt64(data.pointee.ifi_ibytes)
-                        totalTx += UInt64(data.pointee.ifi_obytes)
+                        let rx = data.pointee.ifi_ibytes
+                        let tx = data.pointee.ifi_obytes
+                        if let existing = currentIfBytes[name] {
+                            currentIfBytes[name] = (existing.rx &+ rx, existing.tx &+ tx)
+                        } else {
+                            currentIfBytes[name] = (rx, tx)
+                        }
                     }
                 }
             }
@@ -138,15 +165,88 @@ final class SystemHUDService {
 
         let now = Date()
         defer {
-            prevNetBytes = (totalRx, totalTx, now)
+            prevIfBytes = currentIfBytes
+            prevNetTime = now
         }
 
-        guard let prev = prevNetBytes else { return (0, 0) }
-        let dt = now.timeIntervalSince(prev.time)
+        guard let prevTime = prevNetTime else { return (0, 0) }
+        let dt = now.timeIntervalSince(prevTime)
         guard dt > 0.05 else { return (0, 0) }
 
-        let dRx = totalRx >= prev.rx ? Double(totalRx - prev.rx) / dt : 0
-        let dTx = totalTx >= prev.tx ? Double(totalTx - prev.tx) / dt : 0
-        return (dRx, dTx)
+        var deltaRx: UInt64 = 0
+        var deltaTx: UInt64 = 0
+        for (name, cur) in currentIfBytes {
+            guard let prev = prevIfBytes[name] else { continue }
+            deltaRx += Self.safeUInt32Delta(current: cur.rx, previous: prev.rx)
+            deltaTx += Self.safeUInt32Delta(current: cur.tx, previous: prev.tx)
+        }
+
+        return (Double(deltaRx) / dt, Double(deltaTx) / dt)
+    }
+
+    private static func safeUInt32Delta(current: UInt32, previous: UInt32) -> UInt64 {
+        if current >= previous {
+            return UInt64(current - previous)
+        }
+        return UInt64(UInt32.max - previous) + UInt64(current) + 1
+    }
+
+    private func readLoadAverage() -> (Double, Double, Double) {
+        var loads = [Double](repeating: 0, count: 3)
+        let count = getloadavg(&loads, 3)
+        guard count == 3 else { return (0, 0, 0) }
+        return (loads[0], loads[1], loads[2])
+    }
+
+    private func readSwapUsage() -> (usedGB: Double, totalGB: Double) {
+        var swap = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 else {
+            return (0, 0)
+        }
+        let used = Double(swap.xsu_used) / 1_073_741_824.0
+        let total = Double(swap.xsu_total) / 1_073_741_824.0
+        return (used, total)
+    }
+
+    private func readTopProcessCached() -> (name: String, cpu: Double) {
+        let now = Date()
+        if now.timeIntervalSince(lastTopProcTime) < 3.0 {
+            return cachedTopProc
+        }
+        lastTopProcTime = now
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-Aceo", "pcpu=,comm=", "-r"]
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+
+        do {
+            try proc.run()
+        } catch {
+            return cachedTopProc
+        }
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        guard let output = String(data: data, encoding: .utf8) else {
+            return cachedTopProc
+        }
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let parts = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+            guard parts.count == 2, let cpu = Double(parts[0]) else { continue }
+            let rawName = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            let name = (rawName as NSString).lastPathComponent
+            cachedTopProc = (name, cpu)
+            return cachedTopProc
+        }
+        return cachedTopProc
     }
 }

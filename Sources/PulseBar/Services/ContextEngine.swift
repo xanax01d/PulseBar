@@ -71,8 +71,21 @@ enum PulseMode: String, CaseIterable, Identifiable {
 }
 
 final class ContextEngine: ObservableObject {
-    @Published var currentMode: PulseMode = .hud
-    @Published var autoMorphEnabled: Bool = true
+    @Published var currentMode: PulseMode = {
+        if let raw = UserDefaults.standard.string(forKey: "pulsebar.lastMode"),
+           let saved = PulseMode(rawValue: raw) {
+            return saved
+        }
+        return .hud
+    }()
+    @Published var autoMorphEnabled: Bool = {
+        if UserDefaults.standard.object(forKey: "pulsebar.autoMorph") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "pulsebar.autoMorph")
+    }() {
+        didSet {
+            UserDefaults.standard.set(autoMorphEnabled, forKey: "pulsebar.autoMorph")
+        }
+    }
     @Published var activeAppName: String = "macOS"
     @Published var activeBundleID: String = ""
 
@@ -101,27 +114,31 @@ final class ContextEngine: ObservableObject {
     func handleFrontAppChanged(name: String, bundleID: String) {
         activeAppName = name
         activeBundleID = bundleID
-        manualOverride = false
         guard autoMorphEnabled else { return }
 
         let target = "\(name.lowercased()) \(bundleID.lowercased())"
         if musicKeywords.contains(where: { target.contains($0) }) {
+            manualOverride = false
             switchMode(to: .music)
         } else if mixerCallKeywords.contains(where: { target.contains($0) }) {
+            manualOverride = false
             switchMode(to: .mixer)
         } else if powerHeavyKeywords.contains(where: { target.contains($0) }) {
+            manualOverride = false
             switchMode(to: .power)
         } else if appExtensionKeywords.contains(where: { target.contains($0) }) {
+            manualOverride = false
             switchMode(to: .apps)
         }
     }
 
     func evaluateTelemetry(cpuTemp: Double, watts: Double, fanRPM: Int) {
         guard autoMorphEnabled, !manualOverride else { return }
-        if cpuTemp >= 92.0 && !thermalTriggered {
+        let thermalHot = cpuTemp >= 92.0 || fanRPM >= 4800 || watts <= -38.0
+        if thermalHot && !thermalTriggered {
             thermalTriggered = true
             switchMode(to: .power)
-        } else if cpuTemp > 0 && cpuTemp < 82.0 {
+        } else if (cpuTemp <= 0 || cpuTemp < 82.0) && fanRPM < 3800 && watts > -28.0 {
             thermalTriggered = false
         }
     }
@@ -133,8 +150,11 @@ final class ContextEngine: ObservableObject {
 
     func cycleMode(forward: Bool) {
         manualOverride = true
-        let all = PulseMode.allCases
-        guard let idx = all.firstIndex(of: currentMode) else { return }
+        let all = PulseThemeManager.shared.visibleModes
+        guard let idx = all.firstIndex(of: currentMode) else {
+            if let first = all.first { switchMode(to: first) }
+            return
+        }
         let nextIdx = forward
             ? (idx + 1) % all.count
             : (idx - 1 + all.count) % all.count
@@ -144,5 +164,6 @@ final class ContextEngine: ObservableObject {
     private func switchMode(to mode: PulseMode) {
         guard currentMode != mode else { return }
         currentMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "pulsebar.lastMode")
     }
 }

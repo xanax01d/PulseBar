@@ -44,40 +44,66 @@ struct NeonVisualizerCanvas: View {
     let style: VisualizerStyle
     let bands: [Float]
     var rtaBandDb: [Float] = []
+    var rtaPeakHoldDb: [Float] = []
+    var rtaPeakHoldEnabled: Bool = true
     var rtaUnit: RTAUnit = .dbfs
     var rtaScale: RTAScaleStandard = RTAUnit.dbfs.availableScales[0]
     var rtaClipOffsetDb: Float = -6.0
     var meterPeakDbFS: Float = -90
     var meterRmsDbFS: Float = -90
     var momentaryLUFS: Float = -90
+    var clipDetected: Bool = false
+    var onResetClip: (() -> Void)? = nil
+    var onCycleRTAUnit: (() -> Void)? = nil
     let peakLevel: Float
     let accentColor: Color
 
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
+
+    private var resolvedAccent: Color {
+        themeManager.accent(for: accentColor)
+    }
+
     var body: some View {
         let interval = style == .rtaMeter ? (1.0 / 45.0) : (1.0 / 30.0)
-        TimelineView(.animation(minimumInterval: interval)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            Canvas { context, size in
-                switch style {
-                case .mirrorSpectrum:
-                    drawMirrorSpectrum(context: &context, size: size, time: t)
-                case .ledMeter:
-                    drawLEDMeter(context: &context, size: size, time: t, useRTA: false)
-                case .rtaMeter:
-                    drawRTAWithSideScale(context: &context, size: size)
-                case .pixelMatrix:
-                    drawMatrix(context: &context, size: size, time: t)
-                case .plasmaWave:
-                    drawPlasmaWave(context: &context, size: size, time: t)
-                case .dualScope:
-                    drawDualScope(context: &context, size: size, time: t)
-                case .cyberFire:
-                    drawFire(context: &context, size: size, time: t)
-                case .sonarPulse:
-                    drawSonar(context: &context, size: size, time: t)
-                case .cyberParticles:
-                    drawCyberParticles(context: &context, size: size, time: t)
+        ZStack(alignment: .trailing) {
+            TimelineView(.animation(minimumInterval: interval)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    switch style {
+                    case .mirrorSpectrum:
+                        drawMirrorSpectrum(context: &context, size: size, time: t)
+                    case .ledMeter:
+                        drawLEDMeter(context: &context, size: size, time: t, useRTA: false)
+                    case .rtaMeter:
+                        drawRTAWithSideScale(context: &context, size: size)
+                    case .pixelMatrix:
+                        drawMatrix(context: &context, size: size, time: t)
+                    case .plasmaWave:
+                        drawPlasmaWave(context: &context, size: size, time: t)
+                    case .dualScope:
+                        drawDualScope(context: &context, size: size, time: t)
+                    case .cyberFire:
+                        drawFire(context: &context, size: size, time: t)
+                    case .sonarPulse:
+                        drawSonar(context: &context, size: size, time: t)
+                    case .cyberParticles:
+                        drawCyberParticles(context: &context, size: size, time: t)
+                    }
                 }
+            }
+
+            if style == .rtaMeter && (onResetClip != nil || onCycleRTAUnit != nil) {
+                Color.clear
+                    .frame(width: 54)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        onCycleRTAUnit?()
+                    }
+                    .onTapGesture {
+                        onResetClip?()
+                    }
             }
         }
     }
@@ -163,7 +189,7 @@ struct NeonVisualizerCanvas: View {
         let scaleAreaW: CGFloat = 34
         let chartW = max(40, size.width - readoutCapsuleW - scaleAreaW - 10)
         let padTop: CGFloat = 2.0
-        let padBot: CGFloat = 2.0
+        let padBot: CGFloat = 7.0
         let plotH = max(10, size.height - padTop - padBot)
         let panelX = chartW + 6
 
@@ -183,9 +209,9 @@ struct NeonVisualizerCanvas: View {
                 let val = rtaScale.minVal + rtaScale.span * Float(frac)
                 let valInt = Int(round(val))
                 let lblStr = valInt > 0 ? "+\(valInt)" : "\(valInt)"
-                let textY = isTop ? 3.0 : (idx == 4 ? min(size.height - 3.5, y - 1.0) : y)
+                let textY = isTop ? 3.0 : (idx == 4 ? min(padTop + plotH, y - 0.5) : y)
                 let lbl = Text(lblStr)
-                    .font(.system(size: 6.0, weight: .bold, design: .monospaced))
+                    .font(fontManager.font(size: 6.0, bold: true))
                     .foregroundColor(.white.opacity(0.78))
                 context.draw(lbl, at: CGPoint(x: panelX + 21, y: textY), anchor: .trailing)
             }
@@ -217,24 +243,50 @@ struct NeonVisualizerCanvas: View {
             } else {
                 level = c < bands.count ? CGFloat(bands[c]) : 0
             }
-            guard level > 0.008 else { continue }
-
-            let h = max(1.5, plotH * level)
             let x = CGFloat(c) * (barW + gapX)
-            let y = padTop + plotH - h
-            let barRect = CGRect(x: x, y: y, width: barW, height: h)
-            context.fill(
-                Path(roundedRect: barRect, cornerRadius: 1.2),
-                with: .linearGradient(
-                    barGradient,
-                    startPoint: CGPoint(x: x, y: padTop),
-                    endPoint: CGPoint(x: x, y: padTop + plotH)
-                )
-            )
 
-            // Crisp peak cap (red when clipping above threshold, white otherwise)
-            let capRect = CGRect(x: x, y: y, width: barW, height: 1.4)
-            context.fill(Path(capRect), with: .color(level >= clipFrac ? .red : .white.opacity(0.85)))
+            if level > 0.008 {
+                let h = max(1.5, plotH * level)
+                let y = padTop + plotH - h
+                let barRect = CGRect(x: x, y: y, width: barW, height: h)
+                context.fill(
+                    Path(roundedRect: barRect, cornerRadius: 1.2),
+                    with: .linearGradient(
+                        barGradient,
+                        startPoint: CGPoint(x: x, y: padTop),
+                        endPoint: CGPoint(x: x, y: padTop + plotH)
+                    )
+                )
+
+                // Crisp peak cap (red when clipping above threshold, white otherwise)
+                let capRect = CGRect(x: x, y: y, width: barW, height: 1.4)
+                context.fill(Path(capRect), with: .color(level >= clipFrac ? .red : .white.opacity(0.85)))
+            }
+
+            if rtaPeakHoldEnabled && c < rtaPeakHoldDb.count {
+                let holdLevel = CGFloat(rtaScale.normalizedBand(rawDbFS: rtaPeakHoldDb[c]))
+                if holdLevel > 0.01 {
+                    let holdH = max(1.5, plotH * holdLevel)
+                    let holdY = padTop + plotH - holdH
+                    let holdRect = CGRect(x: x, y: holdY, width: barW, height: 1.2)
+                    let holdColor: Color = holdLevel >= clipFrac ? .red : .yellow.opacity(0.92)
+                    context.fill(Path(holdRect), with: .color(holdColor))
+                }
+            }
+        }
+
+        // Subtle frequency axis markers along bottom edge
+        if cols >= 28 {
+            let freqMarkers: [(Int, String)] = [(0, "31"), (6, "125"), (15, "1k"), (21, "4k"), (27, "16k")]
+            for (idx, label) in freqMarkers {
+                let xCenter = CGFloat(idx) * (barW + gapX) + barW * 0.5
+                let anchor: UnitPoint = idx == 0 ? .leading : (idx == cols - 1 ? .trailing : .center)
+                let xPos = idx == 0 ? 0 : (idx == cols - 1 ? chartW : xCenter)
+                let txt = Text(label)
+                    .font(fontManager.font(size: 5.5, bold: false))
+                    .foregroundColor(.white.opacity(0.45))
+                context.draw(txt, at: CGPoint(x: xPos, y: size.height - 2.8), anchor: anchor)
+            }
         }
 
         // Right-side master level bar aligned 1:1 with the exact same plotH (padTop .. padTop + plotH)
@@ -257,7 +309,10 @@ struct NeonVisualizerCanvas: View {
         let capX = size.width - readoutCapsuleW
         let capRect = CGRect(x: capX, y: 1, width: readoutCapsuleW, height: size.height - 2)
         let capPath = Path(roundedRect: capRect, cornerRadius: 6)
-        context.fill(capPath, with: .color(.white.opacity(0.08)))
+        context.fill(capPath, with: .color(clipDetected ? .red.opacity(0.24) : .white.opacity(0.08)))
+        if clipDetected {
+            context.stroke(capPath, with: .color(.red.opacity(0.85)), lineWidth: 1.0)
+        }
 
         let val = rtaScale.value(unit: rtaUnit, peakDbFS: meterPeakDbFS, rmsDbFS: meterRmsDbFS, lufs: momentaryLUFS)
         let floorDb = rtaScale.minVal + 0.5
@@ -265,13 +320,15 @@ struct NeonVisualizerCanvas: View {
             ? "-∞"
             : String(format: "%+.1f", val)
         let readout = Text(valStr)
-            .font(.system(size: 9.5, weight: .black, design: .monospaced))
-            .foregroundColor(norm >= clipFrac ? .red : .white)
+            .font(fontManager.font(size: 9.5, bold: true))
+            .foregroundColor((clipDetected || norm >= clipFrac) ? .red : .white)
         context.draw(readout, at: CGPoint(x: capRect.midX, y: 8.5), anchor: .center)
 
-        let unitTxt = Text(rtaUnit.title)
-            .font(.system(size: 7.0, weight: .bold, design: .monospaced))
-            .foregroundColor(.cyan)
+        let unitLabel = clipDetected ? "CLIP ✕" : rtaUnit.title
+        let unitColor: Color = clipDetected ? .red : themeManager.accent(for: .cyan)
+        let unitTxt = Text(unitLabel)
+            .font(fontManager.font(size: 6.8, bold: true))
+            .foregroundColor(unitColor)
         context.draw(unitTxt, at: CGPoint(x: capRect.midX, y: size.height - 6.5), anchor: .center)
     }
 
@@ -357,7 +414,7 @@ struct NeonVisualizerCanvas: View {
 
         var fillPath = topPath
         fillPath.addPath(bottomPath)
-        context.fill(fillPath, with: .color(accentColor.opacity(0.22)))
+        context.fill(fillPath, with: .color(resolvedAccent.opacity(0.22)))
         context.stroke(topPath, with: .color(.cyan.opacity(0.95)), lineWidth: 1.8)
         context.stroke(bottomPath, with: .color(.pink.opacity(0.95)), lineWidth: 1.8)
     }
@@ -407,14 +464,17 @@ struct ScreensaverEffectsCanvas: View {
     let effect: ScreensaverEffect
     let bands: [Float]
     var rtaBandDb: [Float] = []
+    var rtaPeakHoldDb: [Float] = []
     var meterPeakDbFS: Float = -90
     var meterRmsDbFS: Float = -90
     var momentaryLUFS: Float = -90
+    var clipDetected: Bool = false
     let peakLevel: Float
     let accentColor: Color
     @AppStorage("pulsebar.rta.unit") private var unitRaw: Int = RTAUnit.dbfs.rawValue
     @AppStorage("pulsebar.rta.scaleId") private var scaleId: String = ""
     @AppStorage("pulsebar.rta.clipDb") private var clipOffsetDb: Double = -6.0
+    @AppStorage("pulsebar.rta.peakHold") private var peakHoldEnabled: Bool = true
 
     private var rtaUnit: RTAUnit {
         RTAUnit(rawValue: unitRaw) ?? .dbfs
@@ -437,12 +497,15 @@ struct ScreensaverEffectsCanvas: View {
                 style: .rtaMeter,
                 bands: bands,
                 rtaBandDb: rtaBandDb,
+                rtaPeakHoldDb: rtaPeakHoldDb,
+                rtaPeakHoldEnabled: peakHoldEnabled,
                 rtaUnit: rtaUnit,
                 rtaScale: rtaScale,
                 rtaClipOffsetDb: Float(clipOffsetDb),
                 meterPeakDbFS: meterPeakDbFS,
                 meterRmsDbFS: meterRmsDbFS,
                 momentaryLUFS: momentaryLUFS,
+                clipDetected: clipDetected,
                 peakLevel: peakLevel,
                 accentColor: accentColor
             )
@@ -598,10 +661,13 @@ struct ScreensaverEffectsCanvas: View {
 struct VisualizerModuleView: View {
     @ObservedObject var spectrum: AudioSpectrumService
     let accentColor: Color
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
     @AppStorage("pulsebar.visualizer.style") private var styleRaw: Int = VisualizerStyle.mirrorSpectrum.rawValue
     @AppStorage("pulsebar.rta.unit") private var unitRaw: Int = RTAUnit.dbfs.rawValue
     @AppStorage("pulsebar.rta.scaleId") private var scaleId: String = ""
     @AppStorage("pulsebar.rta.clipDb") private var clipOffsetDb: Double = -6.0
+    @AppStorage("pulsebar.rta.peakHold") private var peakHoldEnabled: Bool = true
 
     private var style: VisualizerStyle {
         VisualizerStyle(rawValue: styleRaw) ?? .mirrorSpectrum
@@ -615,15 +681,19 @@ struct VisualizerModuleView: View {
         rtaUnit.resolveScale(id: scaleId)
     }
 
+    private var resolvedAccent: Color {
+        themeManager.accent(for: accentColor)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: cycleStyle) {
                 Text(style.title)
-                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .font(fontManager.font(size: 9, bold: true))
                     .foregroundColor(.black)
                     .padding(.horizontal, 7)
                     .frame(height: 22)
-                    .background(Color.pink)
+                    .background(themeManager.accent(for: .pink))
                     .cornerRadius(5)
             }
             .buttonStyle(.plain)
@@ -632,14 +702,24 @@ struct VisualizerModuleView: View {
                 style: style,
                 bands: spectrum.bands,
                 rtaBandDb: spectrum.rtaBandDb,
+                rtaPeakHoldDb: spectrum.rtaPeakHoldDb,
+                rtaPeakHoldEnabled: peakHoldEnabled,
                 rtaUnit: rtaUnit,
                 rtaScale: rtaScale,
                 rtaClipOffsetDb: Float(clipOffsetDb),
                 meterPeakDbFS: spectrum.meterPeakDbFS,
                 meterRmsDbFS: spectrum.meterRmsDbFS,
                 momentaryLUFS: spectrum.momentaryLUFS,
+                clipDetected: spectrum.clipDetected,
+                onResetClip: {
+                    PulseFeedbackService.shared.playTap()
+                    spectrum.resetClip()
+                },
+                onCycleRTAUnit: {
+                    cycleRTAUnit()
+                },
                 peakLevel: spectrum.peakLevel,
-                accentColor: accentColor
+                accentColor: resolvedAccent
             )
             .frame(maxWidth: .infinity, maxHeight: 26)
             .background(Color.black)
@@ -651,11 +731,11 @@ struct VisualizerModuleView: View {
             if !spectrum.hasReceivedAudioBuffers {
                 Button(action: openAudioPrivacySettings) {
                     Text("🔊 Доступ")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .font(fontManager.font(size: 9, bold: true))
                         .foregroundColor(.black)
                         .padding(.horizontal, 7)
                         .frame(height: 22)
-                        .background(Color.yellow)
+                        .background(themeManager.accent(for: .yellow))
                         .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
@@ -668,6 +748,13 @@ struct VisualizerModuleView: View {
         let all = VisualizerStyle.allCases
         let currentIdx = all.firstIndex(of: style) ?? 0
         styleRaw = all[(currentIdx + 1) % all.count].rawValue
+    }
+
+    private func cycleRTAUnit() {
+        PulseFeedbackService.shared.playTap()
+        let all = RTAUnit.allCases
+        let currentIdx = all.firstIndex(of: rtaUnit) ?? 0
+        unitRaw = all[(currentIdx + 1) % all.count].rawValue
     }
 
     private func openAudioPrivacySettings() {
@@ -683,9 +770,14 @@ struct OLEDScreensaverView: View {
     let tempText: String
     @ObservedObject var spectrum: AudioSpectrumService
     @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
     @Binding var effect: ScreensaverEffect
     let accentColor: Color
     var onWake: () -> Void
+
+    private var resolvedAccent: Color {
+        themeManager.accent(for: accentColor)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -693,11 +785,13 @@ struct OLEDScreensaverView: View {
                 effect: effect,
                 bands: spectrum.bands,
                 rtaBandDb: spectrum.rtaBandDb,
+                rtaPeakHoldDb: spectrum.rtaPeakHoldDb,
                 meterPeakDbFS: spectrum.meterPeakDbFS,
                 meterRmsDbFS: spectrum.meterRmsDbFS,
                 momentaryLUFS: spectrum.momentaryLUFS,
+                clipDetected: spectrum.clipDetected,
                 peakLevel: spectrum.peakLevel,
-                accentColor: accentColor
+                accentColor: resolvedAccent
             )
             .frame(maxWidth: .infinity, maxHeight: 28)
             .contentShape(Rectangle())
@@ -705,37 +799,54 @@ struct OLEDScreensaverView: View {
                 onWake()
             }
 
-            HStack(spacing: 8) {
-                Text("\(weatherIcon) \(tempText)")
-                    .font(fontManager.font(size: 10, bold: false))
-                    .foregroundColor(.white.opacity(0.7))
-                    .fixedSize()
+            TimelineView(.animation(minimumInterval: 1.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let shiftX = CGFloat(sin(t * 0.08) * 4.0)
+                let shiftY = CGFloat(cos(t * 0.05) * 2.0)
 
-                Text(timeString)
-                    .font(fontManager.font(size: 12, bold: true))
-                    .monospacedDigit()
-                    .foregroundColor(accentColor)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.white.opacity(0.06))
-            .cornerRadius(6)
-            .onTapGesture {
-                onWake()
+                HStack(spacing: 8) {
+                    Text("\(weatherIcon) \(tempText)")
+                        .font(fontManager.font(size: 10, bold: false))
+                        .foregroundColor(.white.opacity(0.7))
+                        .fixedSize()
+
+                    Text(timeString)
+                        .font(fontManager.font(size: 12, bold: true))
+                        .monospacedDigit()
+                        .foregroundColor(resolvedAccent)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.06))
+                .cornerRadius(6)
+                .offset(x: shiftX, y: shiftY)
+                .onTapGesture {
+                    onWake()
+                }
             }
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: 30)
         .background(Color.black)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let step = value.translation.width < 0 ? 1 : -1
+                    cycleEffect(step: step)
+                }
+        )
     }
 
-    private func cycleEffect() {
+    private func cycleEffect(step: Int = 1) {
+        PulseFeedbackService.shared.playTap()
         let all = ScreensaverEffect.allCases
         guard let idx = all.firstIndex(of: effect) else {
             effect = .plasmaWave
             return
         }
-        effect = all[(idx + 1) % all.count]
+        let nextIdx = (idx + step + all.count) % all.count
+        effect = all[nextIdx]
     }
 }

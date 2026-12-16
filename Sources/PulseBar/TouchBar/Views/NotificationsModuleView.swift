@@ -1,3 +1,5 @@
+import ApplicationServices
+import AppKit
 import SwiftUI
 
 struct NotificationsModuleView: View {
@@ -11,7 +13,10 @@ struct NotificationsModuleView: View {
     var body: some View {
         HStack(spacing: 6) {
             // Open/Close Drawer with full text list
-            Button(action: onToggleDrawer) {
+            Button(action: {
+                PulseFeedbackService.shared.playTap()
+                onToggleDrawer()
+            }) {
                 HStack(spacing: 5) {
                     Image(systemName: "list.bullet.rectangle.portrait")
                         .font(.system(size: 10, weight: .bold))
@@ -27,8 +32,29 @@ struct NotificationsModuleView: View {
             }
             .buttonStyle(.plain)
 
+            if !AXIsProcessTrusted() {
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }) {
+                    Text("⚠️ AX")
+                        .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                        .foregroundColor(.yellow)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 4)
+                        .background(Color.yellow.opacity(0.16))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+            }
+
             if let latest = latestNotification {
-                Button(action: onToggleDrawer) {
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    onToggleDrawer()
+                }) {
                     HStack(spacing: 4) {
                         Text(latest.appName + ":")
                             .font(.system(size: 10, weight: .bold))
@@ -49,7 +75,10 @@ struct NotificationsModuleView: View {
 
             if !badges.isEmpty {
                 ForEach(badges.prefix(3)) { item in
-                    Button(action: { onActivateApp(item.bundleID) }) {
+                    Button(action: {
+                        PulseFeedbackService.shared.playTap()
+                        onActivateApp(item.bundleID)
+                    }) {
                         HStack(spacing: 4) {
                             if let icon = item.icon {
                                 Image(nsImage: icon)

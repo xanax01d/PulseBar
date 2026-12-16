@@ -54,5 +54,8 @@ final class PulseFeedbackService {
         if mode == .both || mode == .hapticOnly {
             PulseHapticBridge.actuatePurr()
         }
+        if mode == .soundOnly && tapSoundID != 0 {
+            AudioServicesPlaySystemSound(tapSoundID)
+        }
     }
 }

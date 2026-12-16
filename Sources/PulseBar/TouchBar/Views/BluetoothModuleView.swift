@@ -3,7 +3,9 @@ import SwiftUI
 struct BluetoothModuleView: View {
     let snapshot: BluetoothSnapshot
     var onCycleOutput: () -> Void
+    @State private var pendingAddresses: Set<String> = []
     @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
 
     private var defaultOutputName: String {
         snapshot.audioOutputs.first(where: { $0.isDefault })?.name ?? "Audio Out"
@@ -15,7 +17,7 @@ struct BluetoothModuleView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 10))
-                        .foregroundColor(.blue)
+                        .foregroundColor(themeManager.accent(for: .blue))
                     Text("Нет BT устройств")
                         .font(fontManager.font(size: 9.5, bold: false))
                         .foregroundColor(.white.opacity(0.6))
@@ -25,28 +27,48 @@ struct BluetoothModuleView: View {
                 .background(Color.white.opacity(0.07))
                 .cornerRadius(6)
             } else {
-                ForEach(snapshot.devices.prefix(2)) { dev in
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        Image(systemName: dev.kind.icon)
-                            .font(.system(size: 10))
-                            .foregroundColor(.cyan)
+                        ForEach(snapshot.devices) { dev in
+                            let isPending = dev.address.map { pendingAddresses.contains($0) } ?? false
+                            Button(action: {
+                                guard let addr = dev.address else { return }
+                                pendingAddresses.insert(addr)
+                                BluetoothService.toggleDeviceConnection(address: addr) {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                        pendingAddresses.remove(addr)
+                                    }
+                                }
+                            }) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: dev.kind.icon)
+                                        .font(.system(size: 10))
+                                        .foregroundColor(dev.isConnected ? themeManager.accent(for: .cyan) : .white.opacity(0.4))
 
-                        Text(dev.name)
-                            .font(fontManager.font(size: 9.5, bold: true))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                                    Text(dev.name)
+                                        .font(fontManager.font(size: 9.5, bold: dev.isConnected))
+                                        .foregroundColor(dev.isConnected ? .white : .white.opacity(0.55))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: 104, alignment: .leading)
 
-                        Text(batteryLabel(for: dev))
-                            .font(fontManager.font(size: 9, bold: true))
-                            .monospacedDigit()
-                            .foregroundColor(batteryColor(for: dev))
-                            .fixedSize()
+                                    Text(isPending ? "..." : batteryLabel(for: dev))
+                                        .font(fontManager.font(size: 9, bold: true))
+                                        .monospacedDigit()
+                                        .foregroundColor(dev.isConnected ? batteryColor(for: dev) : .white.opacity(0.4))
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(dev.isConnected ? Color.white.opacity(0.11) : Color.white.opacity(0.05))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(dev.isConnected ? themeManager.accent(for: .cyan).opacity(0.35) : Color.clear, lineWidth: 1)
+                                )
+                                .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.07))
-                    .cornerRadius(6)
                 }
             }
 
@@ -55,19 +77,19 @@ struct BluetoothModuleView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "hifispeaker.2.fill")
                         .font(.system(size: 10))
-                        .foregroundColor(.blue)
+                        .foregroundColor(themeManager.accent(for: .blue))
                     Text(defaultOutputName)
                         .font(fontManager.font(size: 9.5, bold: true))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: 110, alignment: .leading)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.blue.opacity(0.2))
+                .background(themeManager.accent(for: .blue).opacity(0.2))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.blue.opacity(0.5), lineWidth: 1)
+                        .stroke(themeManager.accent(for: .blue).opacity(0.5), lineWidth: 1)
                 )
                 .cornerRadius(6)
             }
@@ -76,6 +98,7 @@ struct BluetoothModuleView: View {
     }
 
     private func batteryLabel(for dev: BluetoothDeviceInfo) -> String {
+        guard dev.isConnected else { return "OFF" }
         if let l = dev.leftBattery, let r = dev.rightBattery {
             if let c = dev.caseBattery {
                 return "L\(l) R\(r) C\(c)"

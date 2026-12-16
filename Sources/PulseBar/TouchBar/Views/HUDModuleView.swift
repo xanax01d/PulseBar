@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SparklineView: View {
@@ -54,14 +55,34 @@ struct SparklineView: View {
 
 struct HUDModuleView: View {
     let snapshot: SystemHUDSnapshot
+    @State private var showExtendedMode: Bool = false
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
 
     private var cpuColor: Color {
         if snapshot.cpuUsagePercent >= 80 { return .red }
         if snapshot.cpuUsagePercent >= 50 { return .orange }
-        return .cyan
+        return themeManager.accent(for: .cyan)
     }
 
     var body: some View {
+        Group {
+            if showExtendedMode {
+                extendedBody
+            } else {
+                standardBody
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            openActivityMonitor()
+        }
+        .onTapGesture(count: 1) {
+            showExtendedMode.toggle()
+        }
+    }
+
+    private var standardBody: some View {
         HStack(spacing: 10) {
             // CPU + Sparkline
             HStack(spacing: 6) {
@@ -70,10 +91,10 @@ struct HUDModuleView: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     Text("CPU")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(fontManager.font(size: 8, bold: true))
                         .foregroundColor(.white.opacity(0.5))
                     Text("\(Int(snapshot.cpuUsagePercent.rounded()))%")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(fontManager.font(size: 11, bold: true))
                         .monospacedDigit()
                         .foregroundColor(cpuColor)
                 }
@@ -88,10 +109,10 @@ struct HUDModuleView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text("RAM")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(fontManager.font(size: 8, bold: true))
                         .foregroundColor(.white.opacity(0.5))
                     Text(String(format: "%.1f/%.0fG", snapshot.ramUsedGB, snapshot.ramTotalGB))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(fontManager.font(size: 10, bold: true))
                         .monospacedDigit()
                         .foregroundColor(.white)
                 }
@@ -99,7 +120,7 @@ struct HUDModuleView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.14))
                         Capsule()
-                            .fill(snapshot.ramPercent > 85 ? Color.red : Color.green)
+                            .fill(snapshot.ramPercent > 85 ? Color.red : themeManager.accent(for: .green))
                             .frame(width: geo.size.width * CGFloat(min(max(snapshot.ramPercent / 100.0, 0), 1)))
                     }
                 }
@@ -115,18 +136,18 @@ struct HUDModuleView: View {
                 HStack(spacing: 3) {
                     Text("↓")
                         .font(.system(size: 10, weight: .heavy))
-                        .foregroundColor(.green)
+                        .foregroundColor(themeManager.accent(for: .green))
                     Text(formatSpeed(snapshot.netDownBytesPerSec))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(fontManager.font(size: 10, bold: false))
                         .monospacedDigit()
                         .foregroundColor(.white.opacity(0.9))
                 }
                 HStack(spacing: 3) {
                     Text("↑")
                         .font(.system(size: 10, weight: .heavy))
-                        .foregroundColor(.purple)
+                        .foregroundColor(themeManager.accent(for: .purple))
                     Text(formatSpeed(snapshot.netUpBytesPerSec))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(fontManager.font(size: 10, bold: false))
                         .monospacedDigit()
                         .foregroundColor(.white.opacity(0.9))
                 }
@@ -138,13 +159,74 @@ struct HUDModuleView: View {
         }
     }
 
+    private var extendedBody: some View {
+        HStack(spacing: 8) {
+            // Top-1 CPU Process
+            HStack(spacing: 5) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(cpuColor)
+                Text(snapshot.topProcessName.isEmpty ? "idle" : snapshot.topProcessName)
+                    .font(fontManager.font(size: 10, bold: true))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: 96, alignment: .leading)
+                Text(String(format: "%.0f%%", snapshot.topProcessCPU))
+                    .font(fontManager.font(size: 10, bold: true))
+                    .monospacedDigit()
+                    .foregroundColor(cpuColor)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.07))
+            .cornerRadius(6)
+
+            // Load Average
+            HStack(spacing: 4) {
+                Text("LOAD")
+                    .font(fontManager.font(size: 8, bold: true))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(String(format: "%.2f %.2f %.2f", snapshot.loadAvg1, snapshot.loadAvg5, snapshot.loadAvg15))
+                    .font(fontManager.font(size: 10, bold: true))
+                    .monospacedDigit()
+                    .foregroundColor(themeManager.accent(for: .cyan))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.07))
+            .cornerRadius(6)
+
+            // Swap usage
+            HStack(spacing: 4) {
+                Text("SWAP")
+                    .font(fontManager.font(size: 8, bold: true))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(String(format: "%.1f/%.1fG", snapshot.swapUsedGB, snapshot.swapTotalGB))
+                    .font(fontManager.font(size: 10, bold: true))
+                    .monospacedDigit()
+                    .foregroundColor(snapshot.swapUsedGB > 2.0 ? .orange : .white.opacity(0.9))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.07))
+            .cornerRadius(6)
+        }
+    }
+
+    private func openActivityMonitor() {
+        let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     private func formatSpeed(_ bytesPerSec: Double) -> String {
-        if bytesPerSec >= 1_048_576 {
-            return String(format: "%.1fM", bytesPerSec / 1_048_576.0)
+        if bytesPerSec >= 1_073_741_824 {
+            return String(format: "%.1fG/s", bytesPerSec / 1_073_741_824.0)
+        } else if bytesPerSec >= 1_048_576 {
+            return String(format: "%.1fM/s", bytesPerSec / 1_048_576.0)
         } else if bytesPerSec >= 1024 {
-            return String(format: "%.0fK", bytesPerSec / 1024.0)
+            return String(format: "%.0fK/s", bytesPerSec / 1024.0)
         } else {
-            return String(format: "%.0fB", bytesPerSec)
+            return String(format: "%.0fB/s", bytesPerSec)
         }
     }
 }

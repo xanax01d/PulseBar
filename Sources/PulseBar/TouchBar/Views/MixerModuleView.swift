@@ -54,10 +54,11 @@ final class PulseSliderCell: NSSliderCell {
 struct TouchBarSlider: NSViewRepresentable {
     var value: Double
     var tintColor: NSColor
+    var onEditingChanged: ((Bool) -> Void)? = nil
     var onChanged: (Double) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onChanged: onChanged)
+        Coordinator(onChanged: onChanged, onEditingChanged: onEditingChanged)
     }
 
     func makeNSView(context: Context) -> NSSlider {
@@ -76,10 +77,11 @@ struct TouchBarSlider: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSSlider, context: Context) {
         context.coordinator.onChanged = onChanged
+        context.coordinator.onEditingChanged = onEditingChanged
         if let cell = nsView.cell as? PulseSliderCell {
             cell.fillColor = tintColor
         }
-        if abs(nsView.doubleValue - value) > 0.0005 {
+        if !context.coordinator.isEditing && abs(nsView.doubleValue - value) > 0.0005 {
             nsView.doubleValue = value
         }
         nsView.needsDisplay = true
@@ -87,13 +89,22 @@ struct TouchBarSlider: NSViewRepresentable {
 
     final class Coordinator: NSObject {
         var onChanged: (Double) -> Void
+        var onEditingChanged: ((Bool) -> Void)?
+        var isEditing: Bool = false
         private var lastHapticValue: Double = -1
+        private var endEditingWorkItem: DispatchWorkItem?
 
-        init(onChanged: @escaping (Double) -> Void) {
+        init(onChanged: @escaping (Double) -> Void, onEditingChanged: ((Bool) -> Void)?) {
             self.onChanged = onChanged
+            self.onEditingChanged = onEditingChanged
         }
 
         @objc func valueChanged(_ sender: NSSlider) {
+            if !isEditing {
+                isEditing = true
+                onEditingChanged?(true)
+            }
+
             let val = sender.doubleValue
             if lastHapticValue < 0 || abs(val - lastHapticValue) >= 0.06 || val <= 0.005 || val >= 0.995 {
                 if abs(val - lastHapticValue) >= 0.02 || lastHapticValue < 0 {
@@ -102,6 +113,20 @@ struct TouchBarSlider: NSViewRepresentable {
                 }
             }
             onChanged(val)
+
+            endEditingWorkItem?.cancel()
+            if NSApp.currentEvent?.type == .leftMouseUp {
+                isEditing = false
+                onEditingChanged?(false)
+            } else {
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    self.isEditing = false
+                    self.onEditingChanged?(false)
+                }
+                endEditingWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: item)
+            }
         }
     }
 }
@@ -112,52 +137,167 @@ struct MixerModuleView: View {
     var onToggleMute: (String, Bool) -> Void
 
     @State private var localOverrides: [String: Double] = [:]
+    @State private var draggingChannels: Set<String> = []
+    @State private var cooldownUntil: [String: Date] = [:]
+    @State private var selectedChannelID: String = "master"
+
+    @AppStorage(AudioMixerService.voiceDuckingDefaultsKey) private var voiceDuckingEnabled: Bool = false
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
+
+    private var allMuted: Bool {
+        !snapshot.channels.isEmpty && snapshot.channels.allSatisfy { $0.isMuted }
+    }
+
+    private var targetPresetChannelID: String {
+        if snapshot.channels.contains(where: { $0.id == selectedChannelID }) {
+            return selectedChannelID
+        }
+        return snapshot.channels.first?.id ?? "master"
+    }
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(snapshot.channels.prefix(4)) { ch in
-                let activeVol = localOverrides[ch.id] ?? ch.volume
-                let (accent, nsAccent) = colors(for: ch)
-
+        HStack(spacing: 5) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
-                    Button(action: { onToggleMute(ch.id, ch.isMuted) }) {
-                        Image(systemName: ch.icon)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(accent)
-                            .frame(width: 14, height: 20)
-                    }
-                    .buttonStyle(.plain)
+                    ForEach(snapshot.channels) { ch in
+                        let activeVol = localOverrides[ch.id] ?? ch.volume
+                        let (accent, nsAccent) = colors(for: ch)
+                        let isSelected = (ch.id == targetPresetChannelID)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 3) {
-                            Text(ch.name)
-                                .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                                .foregroundColor(accent)
-                            Text(ch.isMuted ? "MUTE" : "\(Int((activeVol * 100).rounded()))%")
-                                .font(.system(size: 8, weight: .bold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundColor(.white.opacity(0.85))
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
+                        HStack(spacing: 5) {
+                            Button(action: { onToggleMute(ch.id, ch.isMuted) }) {
+                                Image(systemName: ch.icon)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(accent)
+                                    .frame(width: 14, height: 20)
+                            }
+                            .buttonStyle(.plain)
 
-                        TouchBarSlider(
-                            value: ch.isMuted ? 0 : activeVol,
-                            tintColor: nsAccent
-                        ) { newVal in
-                            localOverrides[ch.id] = newVal
-                            onSetVolume(ch.id, newVal)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 3) {
+                                    Text(ch.name)
+                                        .font(fontManager.font(size: 8, bold: true))
+                                        .foregroundColor(accent)
+                                    Text(ch.isMuted ? "MUTE" : "\(Int((activeVol * 100).rounded()))%")
+                                        .font(fontManager.font(size: 8, bold: true))
+                                        .monospacedDigit()
+                                        .foregroundColor(.white.opacity(0.85))
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .onTapGesture {
+                                    PulseFeedbackService.shared.playTap()
+                                    selectedChannelID = ch.id
+                                }
+
+                                TouchBarSlider(
+                                    value: ch.isMuted ? 0 : activeVol,
+                                    tintColor: nsAccent,
+                                    onEditingChanged: { editing in
+                                        if editing {
+                                            draggingChannels.insert(ch.id)
+                                            selectedChannelID = ch.id
+                                        } else {
+                                            draggingChannels.remove(ch.id)
+                                            let until = Date().addingTimeInterval(0.35)
+                                            cooldownUntil[ch.id] = until
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+                                                if !draggingChannels.contains(ch.id),
+                                                   Date() >= (cooldownUntil[ch.id] ?? .distantPast) {
+                                                    localOverrides.removeValue(forKey: ch.id)
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) { newVal in
+                                    localOverrides[ch.id] = newVal
+                                    onSetVolume(ch.id, newVal)
+                                }
+                                .frame(width: 64, height: 12)
+                            }
                         }
-                        .frame(width: 68, height: 12)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(ch.isMuted ? Color.red.opacity(0.14) : accent.opacity(isSelected ? 0.18 : 0.10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(accent.opacity(isSelected ? 0.65 : 0.30), lineWidth: 1)
+                        )
+                        .cornerRadius(6)
                     }
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(ch.isMuted ? Color.red.opacity(0.14) : accent.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(accent.opacity(0.35), lineWidth: 1)
-                )
-                .cornerRadius(6)
+            }
+            .onChange(of: snapshot.channels.map { "\($0.id):\($0.volume):\($0.isMuted)" }) { _ in
+                let now = Date()
+                for ch in snapshot.channels {
+                    if !draggingChannels.contains(ch.id) && now >= (cooldownUntil[ch.id] ?? .distantPast) {
+                        localOverrides.removeValue(forKey: ch.id)
+                    }
+                }
+            }
+
+            // Quick presets + Mute All + Voice Ducking
+            HStack(spacing: 3) {
+                ForEach([15, 50, 100], id: \.self) { pct in
+                    Button(action: {
+                        PulseFeedbackService.shared.playTap()
+                        let target = targetPresetChannelID
+                        let vol = Double(pct) / 100.0
+                        localOverrides[target] = vol
+                        cooldownUntil[target] = Date().addingTimeInterval(0.35)
+                        onSetVolume(target, vol)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+                            if !draggingChannels.contains(target),
+                               Date() >= (cooldownUntil[target] ?? .distantPast) {
+                                localOverrides.removeValue(forKey: target)
+                            }
+                        }
+                    }) {
+                        Text("\(pct)%")
+                            .font(fontManager.font(size: 8, bold: true))
+                            .monospacedDigit()
+                            .foregroundColor(.white.opacity(0.9))
+                            .padding(.horizontal, 5)
+                            .frame(height: 24)
+                            .background(Color.white.opacity(0.10))
+                            .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    let shouldMute = !allMuted
+                    for ch in snapshot.channels where ch.isMuted != shouldMute {
+                        onToggleMute(ch.id, ch.isMuted)
+                    }
+                }) {
+                    Image(systemName: allMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(allMuted ? .red : .white.opacity(0.9))
+                        .frame(width: 24, height: 24)
+                        .background(allMuted ? Color.red.opacity(0.22) : Color.white.opacity(0.10))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    voiceDuckingEnabled.toggle()
+                }) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "waveform.and.mic")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("DUCK")
+                            .font(fontManager.font(size: 8, bold: true))
+                    }
+                    .foregroundColor(voiceDuckingEnabled ? .black : .white.opacity(0.8))
+                    .padding(.horizontal, 5)
+                    .frame(height: 24)
+                    .background(voiceDuckingEnabled ? themeManager.accent(for: .orange) : Color.white.opacity(0.10))
+                    .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -166,17 +306,34 @@ struct MixerModuleView: View {
         if channel.isMuted {
             return (.red, .systemRed)
         }
+        let base: Color
+        let nsBase: NSColor
         switch channel.id {
         case "master":
-            return (.cyan, .systemCyan)
+            base = themeManager.accent(for: .cyan)
+            nsBase = themeManager.currentTheme == .neon ? .systemCyan : nsColor(for: base)
         case "mic":
-            return (.pink, .systemPink)
+            base = themeManager.accent(for: .pink)
+            nsBase = themeManager.currentTheme == .neon ? .systemPink : nsColor(for: base)
         case "spotify":
-            return (.green, .systemGreen)
+            base = themeManager.accent(for: .green)
+            nsBase = themeManager.currentTheme == .neon ? .systemGreen : nsColor(for: base)
         case "music":
-            return (.red, .systemRed)
+            base = themeManager.accent(for: .red)
+            nsBase = themeManager.currentTheme == .neon ? .systemRed : nsColor(for: base)
         default:
-            return (.purple, .systemPurple)
+            base = themeManager.accent(for: .purple)
+            nsBase = themeManager.currentTheme == .neon ? .systemPurple : nsColor(for: base)
+        }
+        return (base, nsBase)
+    }
+
+    private func nsColor(for color: Color) -> NSColor {
+        switch themeManager.currentTheme {
+        case .matrix: return .systemGreen
+        case .amber: return .systemOrange
+        case .monochrome: return .white
+        case .neon: return .systemPurple
         }
     }
 }
