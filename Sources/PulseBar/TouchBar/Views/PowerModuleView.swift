@@ -321,6 +321,12 @@ struct PowerModuleView: View {
                             .font(fontManager.font(size: 9, bold: false))
                             .foregroundColor(.white.opacity(0.5))
                     }
+                    if cache.details.voltageV > 0 {
+                        Text(String(format: "· %.1fV %+.1fA", cache.details.voltageV, cache.details.amperageA))
+                            .font(fontManager.font(size: 9.5, bold: false))
+                            .monospacedDigit()
+                            .foregroundColor(.white.opacity(0.78))
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)

@@ -210,31 +210,6 @@ struct HUDModuleView: View {
             .padding(.vertical, 5)
             .background(Color.white.opacity(0.07))
             .cornerRadius(6)
-
-            // PWR+ (Voltage / Amperage / Watts / Fan RPM)
-            if snapshot.batteryVoltageV > 0 || snapshot.fan1RPM >= 0 {
-                HStack(spacing: 4) {
-                    Text("PWR+")
-                        .font(fontManager.font(size: 8, bold: true))
-                        .foregroundColor(.white.opacity(0.5))
-                    if snapshot.batteryVoltageV > 0 {
-                        Text(String(format: "%.1fV %+.1fA %.0fW", snapshot.batteryVoltageV, snapshot.batteryAmperageA, snapshot.batteryWatts))
-                            .font(fontManager.font(size: 9.5, bold: true))
-                            .monospacedDigit()
-                            .foregroundColor(snapshot.batteryWatts > 0.5 ? themeManager.accent(for: .green) : themeManager.accent(for: .orange))
-                    }
-                    if snapshot.fan1RPM >= 0 {
-                        Text("· \(snapshot.fan1RPM)rpm")
-                            .font(fontManager.font(size: 9, bold: false))
-                            .monospacedDigit()
-                            .foregroundColor(.white.opacity(0.75))
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.07))
-                .cornerRadius(6)
-            }
         }
     }
 
