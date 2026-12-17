@@ -1358,78 +1358,113 @@ struct ScreensaverEffectsCanvas: View {
     // MARK: - Famous Fractals
 
     private func drawFractalDragon(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        let order = 9
-        let unfold = 0.5 + 0.5 * sin(time * 0.55)
-        let foldAngle = CGFloat(.pi / 2.0 * (0.25 + 0.75 * unfold))
+        let tileW = max(24, (size.height - 2) * 1.45)
+        let count = max(1, Int(floor(size.width / tileW)))
+        let stepW = size.width / CGFloat(count)
+        let order = 8
 
-        var points: [CGPoint] = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0)]
-        for _ in 0..<order {
-            var next: [CGPoint] = [points[0]]
-            next.reserveCapacity(points.count * 2)
-            let cosA = cos(foldAngle)
-            let sinA = sin(foldAngle)
-            for i in 0..<(points.count - 1) {
-                let a = points[i]
-                let b = points[i + 1]
-                let dx = b.x - a.x
-                let dy = b.y - a.y
-                let sign: CGFloat = (i % 2 == 0) ? 1.0 : -1.0
-                let mid = CGPoint(
-                    x: a.x + (dx * 0.5 - sign * dy * 0.5 * sinA),
-                    y: a.y + (dy * 0.5 + sign * dx * 0.5 * cosA)
-                )
-                next.append(mid)
-                next.append(b)
-            }
-            points = next
-        }
-
-        let path = normalizedPath(points: points, in: size, padding: 3)
+        // Continuous drawing progress across all tiles (resets every 12s)
+        let cycle = (time * 0.14).truncatingRemainder(dividingBy: 1.0)
         let grad = Gradient(colors: [themedColor(.cyan), themedColor(.purple), themedColor(.pink)])
-        let shading = GraphicsContext.Shading.linearGradient(
-            grad,
-            startPoint: .zero,
-            endPoint: CGPoint(x: size.width, y: 0)
-        )
-        context.stroke(path, with: shading, lineWidth: 1.25)
+
+        for tIdx in 0..<count {
+            let phase = (Double(tIdx) / Double(max(1, count)))
+            let unfold = 0.5 + 0.5 * sin(time * 0.7 + phase * 3.14)
+            let foldAngle = CGFloat(.pi / 2.0 * (0.35 + 0.65 * unfold))
+
+            var points: [CGPoint] = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0)]
+            for _ in 0..<order {
+                var next: [CGPoint] = [points[0]]
+                next.reserveCapacity(points.count * 2)
+                let cosA = cos(foldAngle)
+                let sinA = sin(foldAngle)
+                for i in 0..<(points.count - 1) {
+                    let a = points[i]
+                    let b = points[i + 1]
+                    let dx = b.x - a.x
+                    let dy = b.y - a.y
+                    let sign: CGFloat = (i % 2 == 0) ? 1.0 : -1.0
+                    let mid = CGPoint(
+                        x: a.x + (dx * 0.5 - sign * dy * 0.5 * sinA),
+                        y: a.y + (dy * 0.5 + sign * dx * 0.5 * cosA)
+                    )
+                    next.append(mid)
+                    next.append(b)
+                }
+                points = next
+            }
+
+            let box = CGRect(x: CGFloat(tIdx) * stepW + 2, y: 2, width: stepW - 4, height: size.height - 4)
+            let fullPath = aspectFitPath(points: points, in: box)
+
+            let tileStart = Double(tIdx) / Double(count)
+            let tileSpan = 1.0 / Double(count)
+            let localProg = max(0.0, min(1.0, (cycle - tileStart) / tileSpan))
+
+            if localProg > 0 {
+                let drawn = fullPath.trimmedPath(from: 0, to: CGFloat(localProg))
+                let c = themedColor(tIdx % 2 == 0 ? .cyan : .pink)
+                context.stroke(drawn, with: .color(c.opacity(0.9)), lineWidth: 1.15)
+                if localProg < 1.0, let tip = drawn.currentPoint {
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: tip.x - 2, y: tip.y - 2, width: 4, height: 4)),
+                        with: .color(.white)
+                    )
+                }
+            }
+            // Faint ghost outline of remaining path
+            let _ = grad
+        }
     }
 
     private func drawFractalMandelbrot(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        if let cgImg = fractalCache.mandelbrotFrame(time: time) {
+        if let cgImg = fractalCache.mandelbrotFrame(time: time, aspect: Double(size.width / max(1, size.height))) {
             context.draw(Image(decorative: cgImg, scale: 1.0), in: CGRect(origin: .zero, size: size))
         }
     }
 
     private func drawFractalJulia(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
         let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
-        if let cgImg = fractalCache.juliaFrame(time: time, bass: bass) {
+        if let cgImg = fractalCache.juliaFrame(time: time, bass: bass, aspect: Double(size.width / max(1, size.height))) {
             context.draw(Image(decorative: cgImg, scale: 1.0), in: CGRect(origin: .zero, size: size))
         }
     }
 
     private func drawFractalFern(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
         let points = fractalCache.barnsleyFernPoints
-        let sway = sin(time * 1.4) * 0.08 + Double(peakLevel) * 0.12
+        let tileW = max(36, (size.height - 2) * 1.65)
+        let count = max(1, Int(floor(size.width / tileW)))
+        let stepW = size.width / CGFloat(count)
+        let growProg = (time * 0.22).truncatingRemainder(dividingBy: 1.0)
+        let maxPts = max(10, Int(Double(points.count) * (0.15 + 0.85 * growProg)))
+
         let col = themedColor(.mint)
         let tipCol = themedColor(.cyan)
 
-        for (idx, pt) in points.enumerated() {
-            // Rotate fern horizontally across the Touch Bar (y in 0...10 -> x, x in -2.5...2.8 -> y)
-            let normX = CGFloat(pt.y / 10.2)
-            let bend = CGFloat(sway) * normX * normX
-            let normY = CGFloat((pt.x + 2.5) / 5.3) + bend
-            let px = 6 + normX * (size.width - 12)
-            let py = max(1, min(size.height - 2, normY * (size.height - 2) + 1))
-            let c = (idx % 5 == 0) ? tipCol : col
-            context.fill(Path(CGRect(x: px, y: py, width: 1.4, height: 1.4)), with: .color(c.opacity(0.85)))
+        for tIdx in 0..<count {
+            let boxX = CGFloat(tIdx) * stepW + 3
+            let boxW = stepW - 6
+            let sway = sin(time * 1.4 + Double(tIdx) * 0.7) * 0.08 + Double(peakLevel) * 0.10
+            for idx in 0..<maxPts {
+                let pt = points[idx]
+                // Tilt fern at ~45 deg inside each proportional tile so fronds never squish
+                let normH = CGFloat(pt.y / 10.2)
+                let normSide = CGFloat((pt.x + 2.5) / 5.3)
+                let bend = CGFloat(sway) * normH * normH
+                let px = boxX + normH * boxW
+                let py = max(1, min(size.height - 2, (normSide + bend) * (size.height - 3) + 1))
+                let c = (idx % 5 == 0) ? tipCol : col
+                context.fill(Path(CGRect(x: px, y: py, width: 1.3, height: 1.3)), with: .color(c.opacity(0.88)))
+            }
         }
     }
 
     private func drawFractalSierpinski(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        let tileCount = 4
-        let tileW = size.width / CGFloat(tileCount)
-        let h = size.height - 4
-        let pulse = 0.55 + 0.45 * sin(time * 2.0)
+        let h = max(10, size.height - 4)
+        let tileW = h * 1.155 // Equilateral triangle aspect ratio
+        let tileCount = max(1, Int(floor(size.width / tileW)))
+        let stepW = size.width / CGFloat(tileCount)
+        let cycle = (time * 0.16).truncatingRemainder(dividingBy: 1.0)
 
         func addSierpinski(path: inout Path, p1: CGPoint, p2: CGPoint, p3: CGPoint, depth: Int) {
             if depth == 0 {
@@ -1448,8 +1483,8 @@ struct ScreensaverEffectsCanvas: View {
         }
 
         for i in 0..<tileCount {
-            let x0 = CGFloat(i) * tileW + 4
-            let x1 = CGFloat(i + 1) * tileW - 4
+            let x0 = CGFloat(i) * stepW + 2
+            let x1 = x0 + tileW - 4
             let xm = (x0 + x1) * 0.5
             var path = Path()
             addSierpinski(
@@ -1457,20 +1492,26 @@ struct ScreensaverEffectsCanvas: View {
                 p1: CGPoint(x: xm, y: 2),
                 p2: CGPoint(x: x0, y: 2 + h),
                 p3: CGPoint(x: x1, y: 2 + h),
-                depth: 4
+                depth: 3
             )
-            let col = themedColor(i % 2 == 0 ? .pink : .cyan)
-            context.stroke(path, with: .color(col.opacity(0.45 + 0.45 * pulse)), lineWidth: 0.9)
+            let tileStart = Double(i) / Double(tileCount)
+            let localProg = max(0.0, min(1.0, (cycle - tileStart) * Double(tileCount)))
+            if localProg > 0 {
+                let drawn = path.trimmedPath(from: 0, to: CGFloat(localProg))
+                let col = themedColor(i % 2 == 0 ? .pink : .cyan)
+                context.stroke(drawn, with: .color(col.opacity(0.88)), lineWidth: 0.9)
+            }
         }
     }
 
     private func drawFractalKoch(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
         let depth = 4
-        let amp = CGFloat(0.65 + 0.35 * sin(time * 1.1) + Double(peakLevel) * 0.25)
-        var pts: [CGPoint] = [
-            CGPoint(x: 0, y: size.height * 0.72),
-            CGPoint(x: size.width, y: size.height * 0.72)
-        ]
+        let tileCount = max(4, Int(floor(size.width / max(45, size.height * 2.8))))
+        let segW = size.width / CGFloat(tileCount)
+        let baseY = size.height * 0.85
+        let amp = CGFloat(0.75 + 0.25 * sin(time * 1.1) + Double(peakLevel) * 0.20)
+
+        var pts: [CGPoint] = (0...tileCount).map { CGPoint(x: CGFloat($0) * segW, y: baseY) }
 
         for _ in 0..<depth {
             var next: [CGPoint] = [pts[0]]
@@ -1500,18 +1541,24 @@ struct ScreensaverEffectsCanvas: View {
             let p = CGPoint(x: pt.x, y: clampedY)
             if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
         }
+        let prog = CGFloat((time * 0.22).truncatingRemainder(dividingBy: 1.0))
+        let drawn = path.trimmedPath(from: 0, to: max(0.02, prog))
         let c1 = themedColor(.cyan)
         let c2 = themedColor(.white)
-        context.stroke(path, with: .color(c1.opacity(0.32)), lineWidth: 3.0)
-        context.stroke(path, with: .color(c2.opacity(0.92)), lineWidth: 1.1)
+        context.stroke(drawn, with: .color(c1.opacity(0.35)), lineWidth: 2.8)
+        context.stroke(drawn, with: .color(c2.opacity(0.95)), lineWidth: 1.1)
+        if let tip = drawn.currentPoint {
+            context.fill(Path(ellipseIn: CGRect(x: tip.x - 2.5, y: tip.y - 2.5, width: 5, height: 5)), with: .color(.white))
+        }
     }
 
     private func drawFractalHilbert(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        let blocks = 6
+        let side = max(12, size.height - 4)
+        let blocks = max(1, Int(floor((size.width - 4) / (side + 4))))
+        let stepW = size.width / CGFloat(blocks)
         let order = 3
         let n = 1 << order
         let totalPerBlock = n * n
-        let blockW = size.width / CGFloat(blocks)
 
         func hilbertXY(index: Int, order: Int) -> (Int, Int) {
             var x = 0
@@ -1540,13 +1587,11 @@ struct ScreensaverEffectsCanvas: View {
 
         var fullPath = Path()
         for b in 0..<blocks {
-            let xOff = CGFloat(b) * blockW + 3
-            let usableW = blockW - 6
-            let usableH = size.height - 4
+            let xOff = CGFloat(b) * stepW + (stepW - side) * 0.5
             for i in 0..<totalPerBlock {
                 let (hx, hy) = hilbertXY(index: i, order: order)
-                let px = xOff + (CGFloat(hx) / CGFloat(n - 1)) * usableW
-                let py = 2 + (CGFloat(hy) / CGFloat(n - 1)) * usableH
+                let px = xOff + (CGFloat(hx) / CGFloat(n - 1)) * side
+                let py = 2 + (CGFloat(hy) / CGFloat(n - 1)) * side
                 let pt = CGPoint(x: px, y: py)
                 if b == 0 && i == 0 {
                     fullPath.move(to: pt)
@@ -1555,6 +1600,9 @@ struct ScreensaverEffectsCanvas: View {
                 }
             }
         }
+
+        let prog = CGFloat((time * 0.14).truncatingRemainder(dividingBy: 1.0))
+        let drawn = fullPath.trimmedPath(from: 0, to: max(0.01, prog))
 
         let hueShift = (time * 0.12).truncatingRemainder(dividingBy: 1.0)
         let grad = Gradient(colors: [
@@ -1566,10 +1614,13 @@ struct ScreensaverEffectsCanvas: View {
             startPoint: .zero,
             endPoint: CGPoint(x: size.width, y: 0)
         )
-        context.stroke(fullPath, with: shading, lineWidth: 1.2)
+        context.stroke(drawn, with: shading, lineWidth: 1.15)
+        if let tip = drawn.currentPoint {
+            context.fill(Path(ellipseIn: CGRect(x: tip.x - 2.2, y: tip.y - 2.2, width: 4.4, height: 4.4)), with: .color(.white))
+        }
     }
 
-    private func normalizedPath(points: [CGPoint], in size: CGSize, padding: CGFloat) -> Path {
+    private func aspectFitPath(points: [CGPoint], in rect: CGRect) -> Path {
         guard let first = points.first else { return Path() }
         var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
         for p in points {
@@ -1580,13 +1631,16 @@ struct ScreensaverEffectsCanvas: View {
         }
         let spanX = max(0.0001, maxX - minX)
         let spanY = max(0.0001, maxY - minY)
-        let targetW = max(1, size.width - padding * 2)
-        let targetH = max(1, size.height - padding * 2)
+        let scale = min(rect.width / spanX, rect.height / spanY)
+        let drawW = spanX * scale
+        let drawH = spanY * scale
+        let offX = rect.minX + (rect.width - drawW) * 0.5
+        let offY = rect.minY + (rect.height - drawH) * 0.5
 
         var path = Path()
         for (i, p) in points.enumerated() {
-            let nx = padding + ((p.x - minX) / spanX) * targetW
-            let ny = padding + ((p.y - minY) / spanY) * targetH
+            let nx = offX + (p.x - minX) * scale
+            let ny = offY + (p.y - minY) * scale
             let pt = CGPoint(x: nx, y: ny)
             if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
         }
@@ -1595,8 +1649,8 @@ struct ScreensaverEffectsCanvas: View {
 }
 
 private final class FractalBitmapCache: ObservableObject {
-    let width = 200
-    let height = 16
+    let width = 360
+    let height = 20
 
     private var mandelbrotEscape: [Float]?
     private var mandelbrotImage: CGImage?
@@ -1638,7 +1692,7 @@ private final class FractalBitmapCache: ObservableObject {
         return pts
     }()
 
-    func mandelbrotFrame(time: TimeInterval) -> CGImage? {
+    func mandelbrotFrame(time: TimeInterval, aspect: Double) -> CGImage? {
         if mandelbrotImage != nil && (time - lastMandelbrotTime) < (1.0 / 15.0) {
             return mandelbrotImage
         }
@@ -1646,12 +1700,12 @@ private final class FractalBitmapCache: ObservableObject {
 
         if mandelbrotEscape == nil {
             var esc = [Float](repeating: 0, count: width * height)
-            // Seahorse Valley zoom window
+            // Seahorse Valley with true aspect ratio (no squishing)
             let centerX = -0.743643887037151
             let centerY = 0.13182590420533
-            let scaleX = 0.055
-            let scaleY = 0.0085
-            let maxIter = 42
+            let scaleY = 0.008
+            let scaleX = scaleY * max(1.0, aspect)
+            let maxIter = 46
 
             for py in 0..<height {
                 let y0 = centerY + (Double(py) / Double(height - 1) - 0.5) * scaleY
@@ -1695,23 +1749,25 @@ private final class FractalBitmapCache: ObservableObject {
         return mandelbrotImage
     }
 
-    func juliaFrame(time: TimeInterval, bass: Double) -> CGImage? {
+    func juliaFrame(time: TimeInterval, bass: Double, aspect: Double) -> CGImage? {
         if juliaImage != nil && (time - lastJuliaTime) < (1.0 / 15.0) {
             return juliaImage
         }
         lastJuliaTime = time
 
-        let angle = time * 0.48
+        let angle = time * 0.45
         let cr = -0.72 + 0.11 * cos(angle)
         let ci = 0.27015 + 0.11 * sin(angle) + bass * 0.04
         let maxIter = 26
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         let shift = time * 0.25
+        let spanY = 0.45
+        let spanX = spanY * max(1.0, aspect)
 
         for py in 0..<height {
-            let zy0 = (Double(py) / Double(height - 1) - 0.5) * 0.72
+            let zy0 = (Double(py) / Double(height - 1) - 0.5) * spanY
             for px in 0..<width {
-                var zx = (Double(px) / Double(width - 1) - 0.5) * 3.1
+                var zx = (Double(px) / Double(width - 1) - 0.5) * spanX
                 var zy = zy0
                 var iter = 0
                 while zx * zx + zy * zy <= 4.0 && iter < maxIter {
