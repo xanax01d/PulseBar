@@ -710,61 +710,101 @@ struct NeonVisualizerCanvas: View {
         let phosphorGreen = themedColor(Color(red: 0.16, green: 1.0, blue: 0.48))
         let phosphorCyan = themedColor(.cyan)
 
-        // Subtle CRT phosphor crosshair & 45° stereo axes
-        var grid = Path()
-        grid.move(to: CGPoint(x: 0, y: midY))
-        grid.addLine(to: CGPoint(x: size.width, y: midY))
-        grid.move(to: CGPoint(x: midX, y: 0))
-        grid.addLine(to: CGPoint(x: midX, y: size.height))
-        let diagSpan = min(size.width * 0.18, size.height * 0.48)
-        grid.move(to: CGPoint(x: midX - diagSpan, y: midY - diagSpan))
-        grid.addLine(to: CGPoint(x: midX + diagSpan, y: midY + diagSpan))
-        grid.move(to: CGPoint(x: midX - diagSpan, y: midY + diagSpan))
-        grid.addLine(to: CGPoint(x: midX + diagSpan, y: midY - diagSpan))
-        context.stroke(grid, with: .color(phosphorGreen.opacity(0.16)), lineWidth: 0.7)
-
         let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
         let mids = Double(bands.dropFirst(8).prefix(10).reduce(0, +) / 10.0)
         let highs = Double(bands.suffix(8).reduce(0, +) / 8.0)
         let effL = Double(leftLevel > 0.004 ? leftLevel : peakLevel)
         let effR = Double(rightLevel > 0.004 ? rightLevel : peakLevel)
-        let ampL = max(0.14, min(1.0, effL * 1.15 + bass * 0.35))
-        let ampR = max(0.14, min(1.0, effR * 1.15 + mids * 0.35))
+        let ampL = max(0.16, min(1.0, effL * 1.15 + bass * 0.35))
+        let ampR = max(0.16, min(1.0, effR * 1.15 + mids * 0.35))
 
-        let scaleX = size.width * 0.44
-        let scaleY = size.height * 0.44
-        let samples = 96
+        // 1. Subtle CRT horizontal graticule & tick marks across full width
+        var grid = Path()
+        grid.move(to: CGPoint(x: 0, y: midY))
+        grid.addLine(to: CGPoint(x: size.width, y: midY))
+        let stepX = size.width / 16.0
+        for i in 1..<16 {
+            let x = CGFloat(i) * stepX
+            grid.move(to: CGPoint(x: x, y: midY - 2))
+            grid.addLine(to: CGPoint(x: x, y: midY + 2))
+        }
+        context.stroke(grid, with: .color(phosphorGreen.opacity(0.16)), lineWidth: 0.7)
 
-        // Decaying CRT phosphor trails
-        for trail in (0..<4).reversed() {
-            let decay = pow(0.48, Double(trail))
-            let tTrail = time - Double(trail) * 0.028
+        // 2. Dual-trace CRT L/R Oscilloscope waveforms on left & right flanks
+        let scopeRadius = max(10.0, size.height * 0.46)
+        let centerGap = scopeRadius + 10.0
+        let leftEnd = max(16.0, midX - centerGap)
+        let rightStart = min(size.width - 16.0, midX + centerGap)
+
+        func drawFlankWave(xStart: CGFloat, xEnd: CGFloat, isRight: Bool) {
+            guard xEnd > xStart + 8 else { return }
+            let steps = 48
             var path = Path()
+            let amp = isRight ? ampR : ampL
+            for s in 0...steps {
+                let frac = Double(s) / Double(steps)
+                let x = xStart + CGFloat(frac) * (xEnd - xStart)
+                let bIdx = min(max(0, Int(frac * Double(max(1, bands.count - 1)))), max(0, bands.count - 1))
+                let bandEnv = bands.isEmpty ? 0.3 : Double(bands[bIdx])
+                let phase = frac * 14.0 + time * (isRight ? -7.5 : 7.5)
+                let yNorm = sin(phase) * (0.35 + 0.65 * bandEnv) * amp
+                    + 0.25 * cos(phase * 2.3 + highs * 3.0) * amp
+                let y = midY - CGFloat(yNorm) * (size.height * 0.40)
+                if s == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                else { path.addLine(to: CGPoint(x: x, y: y)) }
+            }
+            let col = isRight ? phosphorCyan : phosphorGreen
+            context.stroke(path, with: .color(col.opacity(0.24)), lineWidth: 2.8)
+            context.stroke(path, with: .color(col.opacity(0.90)), lineWidth: 1.1)
+        }
 
+        drawFlankWave(xStart: 4, xEnd: leftEnd, isRight: false)
+        drawFlankWave(xStart: rightStart, xEnd: size.width - 4, isRight: true)
+
+        // 3. True 1:1 Circular CRT Lissajous Vectorscope in the center
+        let circleRect = CGRect(
+            x: midX - scopeRadius,
+            y: midY - scopeRadius,
+            width: scopeRadius * 2,
+            height: scopeRadius * 2
+        )
+        context.stroke(Path(ellipseIn: circleRect), with: .color(phosphorGreen.opacity(0.26)), lineWidth: 0.8)
+
+        var axes = Path()
+        axes.move(to: CGPoint(x: midX - scopeRadius, y: midY))
+        axes.addLine(to: CGPoint(x: midX + scopeRadius, y: midY))
+        axes.move(to: CGPoint(x: midX, y: midY - scopeRadius))
+        axes.addLine(to: CGPoint(x: midX, y: midY + scopeRadius))
+        let d = scopeRadius * 0.7071
+        axes.move(to: CGPoint(x: midX - d, y: midY - d))
+        axes.addLine(to: CGPoint(x: midX + d, y: midY + d))
+        axes.move(to: CGPoint(x: midX - d, y: midY + d))
+        axes.addLine(to: CGPoint(x: midX + d, y: midY - d))
+        context.stroke(axes, with: .color(phosphorGreen.opacity(0.20)), lineWidth: 0.6)
+
+        let xyScale = scopeRadius * 0.88
+        let samples = 72
+        for trail in (0..<3).reversed() {
+            let decay = pow(0.52, Double(trail))
+            let tTrail = time - Double(trail) * 0.03
+            var path = Path()
             for i in 0...samples {
                 let u = Double(i) / Double(samples) * .pi * 2.0
                 let bandVal = Double(bands[i % max(1, bands.count)])
                 let lSig = sin(u * 2.0 + tTrail * 5.2) * ampL
-                    + 0.35 * sin(u * 5.0 - tTrail * 3.1 + highs * 2.0) * (0.3 + bandVal)
-                let rSig = cos(u * 3.0 + tTrail * 4.4 + 0.65) * ampR
-                    + 0.35 * cos(u * 7.0 + tTrail * 2.6 + bass * 2.5) * (0.3 + bandVal)
-
-                // Rotate (L, R) by 45 degrees into Mid / Side XY vectorscope coordinates
-                let side = (lSig - rSig) * 0.7071
-                let mid = (lSig + rSig) * 0.7071
-                let px = midX + CGFloat(side) * scaleX
-                let py = midY - CGFloat(mid) * scaleY
-
-                if i == 0 {
-                    path.move(to: CGPoint(x: px, y: py))
-                } else {
-                    path.addLine(to: CGPoint(x: px, y: py))
-                }
+                    + 0.32 * sin(u * 5.0 - tTrail * 3.1 + highs * 2.0) * (0.3 + bandVal)
+                let rSig = cos(u * 3.0 + tTrail * 4.4 + 0.55) * ampR
+                    + 0.32 * cos(u * 7.0 + tTrail * 2.6 + bass * 2.5) * (0.3 + bandVal)
+                let side = max(-1.0, min(1.0, (lSig - rSig) * 0.7071))
+                let mid = max(-1.0, min(1.0, (lSig + rSig) * 0.7071))
+                let px = midX + CGFloat(side) * xyScale
+                let py = midY - CGFloat(mid) * xyScale
+                if i == 0 { path.move(to: CGPoint(x: px, y: py)) }
+                else { path.addLine(to: CGPoint(x: px, y: py)) }
             }
-
             let beamColor = trail == 0 ? phosphorGreen : phosphorCyan
-            context.stroke(path, with: .color(beamColor.opacity(0.22 * decay)), lineWidth: 3.4)
-            context.stroke(path, with: .color(beamColor.opacity(0.95 * decay)), lineWidth: trail == 0 ? 1.35 : 0.95)
+            context.stroke(path, with: .color(beamColor.opacity(0.25 * decay)), lineWidth: 3.0)
+            context.stroke(path, with: .color(beamColor.opacity(0.95 * decay)), lineWidth: trail == 0 ? 1.25 : 0.9)
         }
     }
 
