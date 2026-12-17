@@ -6,6 +6,8 @@ struct VPNModuleView: View {
     var onRefresh: () -> Void
     var onToggleVPN: (() -> Void)? = nil
 
+    @AppStorage(SleepAndPrivacyService.privacyModeDefaultsKey) private var isPrivacyMode: Bool = false
+    @AppStorage(VPNRadarService.vpnDropAlertDefaultsKey) private var isDropAlertEnabled: Bool = false
     @State private var copied = false
     @State private var isToggling = false
 
@@ -52,14 +54,30 @@ struct VPNModuleView: View {
 
             // External IP (tap to copy)
             Button(action: copyIP) {
-                Text(copied ? "COPIED!" : snapshot.externalIP)
+                Text(copied ? "COPIED!" : (isPrivacyMode ? "•••.•••.•••.•••" : snapshot.externalIP))
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundColor(copied ? .green : .cyan)
+                    .foregroundColor(copied ? .green : (isPrivacyMode ? .purple : .cyan))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Color.white.opacity(0.08))
                     .cornerRadius(6)
+            }
+            .buttonStyle(.plain)
+
+            // VPN Drop Alert toggle
+            Button(action: {
+                PulseFeedbackService.shared.playTap()
+                let next = !isDropAlertEnabled
+                isDropAlertEnabled = next
+                VPNRadarService.sharedInstance?.setVPNDropAlertEnabled(next)
+            }) {
+                Image(systemName: isDropAlertEnabled ? "bell.badge.fill" : "bell.slash")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(isDropAlertEnabled ? (!snapshot.isVPNActive ? .red : .orange) : .white.opacity(0.5))
+                    .frame(width: 22, height: 22)
+                    .background(isDropAlertEnabled ? (!snapshot.isVPNActive ? Color.red.opacity(0.22) : Color.orange.opacity(0.18)) : Color.white.opacity(0.08))
+                    .cornerRadius(5)
             }
             .buttonStyle(.plain)
 

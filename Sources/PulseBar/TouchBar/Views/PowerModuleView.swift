@@ -4,6 +4,11 @@ private struct BatteryExtraDetails {
     var cycleCount: Int = 0
     var healthPercent: Int = 100
     var timeRemainingMinutes: Int? = nil
+    var voltageV: Double = 0
+    var amperageA: Double = 0
+    var adapterVoltageV: Double = 0
+    var adapterAmperageA: Double = 0
+    var adapterWatts: Double = 0
 }
 
 private final class PowerDetailsCache: ObservableObject {
@@ -21,7 +26,7 @@ private final class PowerDetailsCache: ObservableObject {
         if lpm != lowPowerEnabled {
             DispatchQueue.main.async { self.lowPowerEnabled = lpm }
         }
-        guard force || now.timeIntervalSince(lastFetch) > 30 else { return }
+        guard force || now.timeIntervalSince(lastFetch) > 10 else { return }
         lastFetch = now
 
         queue.async { [weak self] in
@@ -90,7 +95,7 @@ private final class PowerDetailsCache: ObservableObject {
     private static func readSmartBattery() -> BatteryExtraDetails {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
-        proc.arguments = ["-rc", "AppleSmartBattery"]
+        proc.arguments = ["-rn", "AppleSmartBattery"]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
@@ -119,6 +124,22 @@ private final class PowerDetailsCache: ObservableObject {
                 if val > 0 && val < 6000 {
                     info.timeRemainingMinutes = val
                 }
+            } else if trimmed.contains("\"Voltage\" ="), let mv = extractSignedInt(trimmed, key: "\"Voltage\" =") {
+                info.voltageV = Double(mv) / 1000.0
+            } else if trimmed.contains("\"InstantAmperage\" ="), let ma = extractSignedInt(trimmed, key: "\"InstantAmperage\" =") {
+                info.amperageA = Double(ma) / 1000.0
+            } else if info.amperageA == 0 && trimmed.contains("\"Amperage\" ="), let ma = extractSignedInt(trimmed, key: "\"Amperage\" =") {
+                info.amperageA = Double(ma) / 1000.0
+            } else if trimmed.contains("\"AdapterDetails\"") {
+                if let w = extractInlineInt(trimmed, key: "\"Watts\"=") {
+                    info.adapterWatts = Double(w)
+                }
+                if let mv = extractInlineInt(trimmed, key: "\"AdapterVoltage\"=") {
+                    info.adapterVoltageV = Double(mv) / 1000.0
+                }
+                if let ma = extractInlineInt(trimmed, key: "\"Current\"=") {
+                    info.adapterAmperageA = Double(ma) / 1000.0
+                }
             }
         }
 
@@ -134,6 +155,23 @@ private final class PowerDetailsCache: ObservableObject {
         guard line.contains(key), let eqIdx = line.lastIndex(of: "=") else { return nil }
         let raw = line[line.index(after: eqIdx)...].trimmingCharacters(in: .whitespaces)
         return Int(raw)
+    }
+
+    private static func extractSignedInt(_ line: String, key: String) -> Int? {
+        guard line.contains(key), let eqIdx = line.lastIndex(of: "=") else { return nil }
+        let raw = line[line.index(after: eqIdx)...].trimmingCharacters(in: .whitespaces)
+        if let signed = Int(raw) { return signed }
+        if let unsigned = UInt64(raw) {
+            return Int(truncatingIfNeeded: Int64(bitPattern: unsigned))
+        }
+        return nil
+    }
+
+    private static func extractInlineInt(_ line: String, key: String) -> Int? {
+        guard let range = line.range(of: key) else { return nil }
+        let tail = line[range.upperBound...]
+        let digits = tail.prefix { $0.isNumber || $0 == "-" }
+        return Int(digits)
     }
 }
 
@@ -194,9 +232,36 @@ struct PowerModuleView: View {
         return String(format: "%dч%02dм", mins / 60, mins % 60)
     }
 
+    private var telemetryDetailsText: String {
+        var parts: [String] = []
+        if cache.details.voltageV > 0 {
+            parts.append(String(format: "%.2fV", cache.details.voltageV))
+        }
+        if abs(cache.details.amperageA) >= 0.01 {
+            parts.append(String(format: "%+.2fA", cache.details.amperageA))
+        }
+        parts.append(wattsText)
+        if snapshot.externalConnected {
+            if cache.details.adapterVoltageV > 0 && cache.details.adapterAmperageA > 0 {
+                let w = cache.details.adapterWatts > 0 ? cache.details.adapterWatts : snapshot.adapterWatts
+                parts.append(String(format: "USB %.0fV/%.1fA %.0fW", cache.details.adapterVoltageV, cache.details.adapterAmperageA, w))
+            } else if snapshot.adapterWatts > 0 || cache.details.adapterWatts > 0 {
+                let w = snapshot.adapterWatts > 0 ? snapshot.adapterWatts : cache.details.adapterWatts
+                parts.append("AC \(Int(w))W")
+            }
+        }
+        parts.append(timeRemainingText)
+        parts.append("\(cache.details.healthPercent)%")
+        parts.append("\(cache.details.cycleCount)c")
+        if snapshot.fan1RPM >= 0 {
+            parts.append("\(snapshot.fan1RPM)rpm")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            // Battery % (tap to toggle extra details)
+            // Battery % (tap to toggle PWR+ details)
             Button(action: {
                 showDetails.toggle()
                 cache.refreshIfNeeded(force: showDetails)
@@ -210,10 +275,11 @@ struct PowerModuleView: View {
                         .monospacedDigit()
                         .foregroundColor(.white)
                     if showDetails {
-                        Text("· \(timeRemainingText) · \(cache.details.healthPercent)% · \(cache.details.cycleCount)c")
+                        Text("· \(telemetryDetailsText)")
                             .font(fontManager.font(size: 9.5, bold: false))
                             .monospacedDigit()
-                            .foregroundColor(.white.opacity(0.75))
+                            .foregroundColor(.white.opacity(0.8))
+                            .lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 8)

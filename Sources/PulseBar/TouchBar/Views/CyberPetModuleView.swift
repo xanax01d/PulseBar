@@ -11,6 +11,8 @@ private final class AlienDanceSprite {
 
     let frames: [Frame]
     let totalDuration: Double
+    private var accumulatedPhase: Double = 0
+    private var lastFrameTime: TimeInterval = 0
 
     private init() {
         guard let url = Bundle.main.url(forResource: "alien_dance", withExtension: "gif"),
@@ -44,12 +46,17 @@ private final class AlienDanceSprite {
 
     func frame(at time: TimeInterval, speedMultiplier: Double) -> CGImage? {
         guard !frames.isEmpty else { return nil }
-        var t = (time * speedMultiplier).truncatingRemainder(dividingBy: totalDuration)
-        if t < 0 { t += totalDuration }
+        if lastFrameTime == 0 {
+            lastFrameTime = time
+        } else {
+            let dt = min(0.1, max(0.0, time - lastFrameTime))
+            lastFrameTime = time
+            accumulatedPhase = (accumulatedPhase + dt * speedMultiplier).truncatingRemainder(dividingBy: totalDuration)
+        }
         var acc = 0.0
         for f in frames {
             acc += f.duration
-            if t <= acc {
+            if accumulatedPhase <= acc {
                 return f.image
             }
         }
@@ -134,6 +141,31 @@ private final class AlienDanceSprite {
             if y + 1 < h { tryEnqueue(x, y + 1) }
         }
 
+        // Refine 1px edge halo where opaque pixels border keyed-out background
+        for y in 0..<h {
+            for x in 0..<w {
+                let idx = y * w + x
+                if visited[idx] { continue }
+                let touchesTransparent =
+                    (x > 0 && visited[idx - 1]) ||
+                    (x + 1 < w && visited[idx + 1]) ||
+                    (y > 0 && visited[idx - w]) ||
+                    (y + 1 < h && visited[idx + w])
+                if touchesTransparent {
+                    let off = idx * 4
+                    let r = Int(pixels[off])
+                    let g = Int(pixels[off + 1])
+                    let b = Int(pixels[off + 2])
+                    if g <= r + 26 || g <= b + 26 {
+                        pixels[off] = UInt8(r / 2)
+                        pixels[off + 1] = UInt8(g / 2)
+                        pixels[off + 2] = UInt8(b / 2)
+                        pixels[off + 3] = UInt8(Int(pixels[off + 3]) / 2)
+                    }
+                }
+            }
+        }
+
         return ctx.makeImage()
     }
 }
@@ -150,7 +182,9 @@ private final class PetWalkState {
         if isPurring {
             let norm = min(0.9, max(0.1, petNormalizedX))
             walkX = norm
-            return (norm, norm >= 0.5)
+            let facingRight = norm >= 0.5
+            walkDir = facingRight ? 1.0 : -1.0
+            return (norm, facingRight)
         } else if isTyping || isDancing {
             return (walkX, walkDir > 0)
         } else {
@@ -167,23 +201,116 @@ private final class PetWalkState {
     }
 }
 
+private final class SnackGameState: ObservableObject {
+    struct FallingSnack {
+        var xRatio: CGFloat
+        var y: CGFloat
+        var speed: CGFloat
+        var emoji: String
+    }
+
+    var snacks: [FallingSnack] = []
+    @Published var score: Int = 0
+    var targetNormX: CGFloat = 0.5
+    var currentNormX: CGFloat = 0.5
+    var facingRight: Bool = true
+    var lastStepTime: TimeInterval = 0
+    var lastSpawnTime: TimeInterval = 0
+    var catchFlashTime: TimeInterval = 0
+
+    func reset(now: TimeInterval) {
+        snacks.removeAll()
+        score = 0
+        lastStepTime = now
+        lastSpawnTime = now
+    }
+
+    func step(now: TimeInterval, size: CGSize, onCatch: () -> Void) {
+        let dt = lastStepTime == 0 ? 0.016 : min(0.08, max(0.001, now - lastStepTime))
+        lastStepTime = now
+
+        // Smoothly run toward finger X
+        let dx = targetNormX - currentNormX
+        if abs(dx) > 0.005 {
+            facingRight = dx > 0
+            let maxStep = CGFloat(dt) * 1.45
+            if abs(dx) <= maxStep {
+                currentNormX = targetNormX
+            } else {
+                currentNormX += (dx > 0 ? 1 : -1) * maxStep
+            }
+        }
+        currentNormX = min(0.92, max(0.08, currentNormX))
+
+        // Spawn falling snacks
+        if now - lastSpawnTime >= 1.05 && snacks.count < 6 {
+            lastSpawnTime = now
+            let emojis = ["🐟", "🍪", "🍓", "🧀"]
+            snacks.append(FallingSnack(
+                xRatio: CGFloat.random(in: 0.08...0.92),
+                y: 2.0,
+                speed: CGFloat.random(in: 13.5...21.0),
+                emoji: emojis.randomElement() ?? "🐟"
+            ))
+        }
+
+        let petX = max(18, min(size.width - 18, currentNormX * size.width))
+        var caught = 0
+        var remaining: [FallingSnack] = []
+        for var s in snacks {
+            s.y += s.speed * CGFloat(dt)
+            let sx = s.xRatio * size.width
+            if s.y >= size.height - 13.5 && abs(sx - petX) < 16.0 {
+                caught += 1
+                catchFlashTime = now
+                continue
+            }
+            if s.y <= size.height + 4 {
+                remaining.append(s)
+            }
+        }
+        snacks = remaining
+        if caught > 0 {
+            score += caught
+            onCatch()
+        }
+    }
+}
+
 struct CyberPetModuleView: View {
     @ObservedObject var pet: CyberPetService
     @ObservedObject var spectrum: AudioSpectrumService
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
     @AppStorage("pulsebar.pet.skin") private var skinRaw: Int = CyberPetSkin.cat.rawValue
+    @AppStorage("pulsebar.pet.autoSkin") private var autoSkinEnabled: Bool = false
+    @State private var snackGameActive: Bool = false
+    @StateObject private var snackGame = SnackGameState()
     @State private var walkState = PetWalkState()
     @State private var lastTapTime: TimeInterval = 0
     @State private var lastTapX: CGFloat = 0
 
-    private var skin: CyberPetSkin {
+    private var savedSkin: CyberPetSkin {
         CyberPetSkin(rawValue: skinRaw) ?? .cat
+    }
+
+    private var isDaytime: Bool {
+        let hour = Calendar.current.component(.hour, from: Date())
+        return hour >= 7 && hour < 21
+    }
+
+    private var skin: CyberPetSkin {
+        guard autoSkinEnabled else { return savedSkin }
+        if isDaytime {
+            return (savedSkin == .cat || savedSkin == .duck) ? savedSkin : .cat
+        } else {
+            return (savedSkin == .ghost || savedSkin == .alien) ? savedSkin : .ghost
+        }
     }
 
     var body: some View {
         let badgeAccent = themeManager.accent(for: skinBadgeColor)
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button(action: cycleSkin) {
                 VStack(spacing: 1) {
                     HStack(spacing: 4) {
@@ -211,21 +338,60 @@ struct CyberPetModuleView: View {
             }
             .buttonStyle(.plain)
 
+            Button(action: {
+                PulseFeedbackService.shared.playTap()
+                autoSkinEnabled.toggle()
+            }) {
+                Text(autoSkinEnabled ? (isDaytime ? "☀︎" : "☾") : "AUTO")
+                    .font(fontManager.font(size: 8, bold: true))
+                    .foregroundColor(autoSkinEnabled ? .black : .white.opacity(0.75))
+                    .padding(.horizontal, 5)
+                    .frame(height: 22)
+                    .background(autoSkinEnabled ? badgeAccent.opacity(0.9) : Color.white.opacity(0.12))
+                    .cornerRadius(5)
+            }
+            .buttonStyle(.plain)
+
+            Button(action: {
+                PulseFeedbackService.shared.playTap()
+                snackGameActive.toggle()
+                if snackGameActive {
+                    snackGame.reset(now: Date.timeIntervalSinceReferenceDate)
+                }
+            }) {
+                Text(snackGameActive ? "🐟\(snackGame.score)" : "🐟")
+                    .font(fontManager.font(size: 8.5, bold: true))
+                    .foregroundColor(snackGameActive ? .black : .white.opacity(0.8))
+                    .padding(.horizontal, 5)
+                    .frame(height: 22)
+                    .background(snackGameActive ? themeManager.accent(for: .yellow) : Color.white.opacity(0.12))
+                    .cornerRadius(5)
+            }
+            .buttonStyle(.plain)
+
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     let isTyping = (t - pet.lastKeyTapTime) < 0.28
                     let bass = spectrum.bands.prefix(6).reduce(0, +) / 6.0
-                    let isDancing = spectrum.peakLevel > 0.025 && !isTyping
-                    let isPurring = pet.isPurring || (t - pet.lastPetTime) < 0.35
-                    let walk = walkState.step(
-                        now: t,
-                        isPurring: isPurring,
-                        isTyping: isTyping,
-                        isDancing: isDancing,
-                        petNormalizedX: pet.petNormalizedX
-                    )
+                    let isDancing = spectrum.peakLevel > 0.025 && !isTyping && !snackGameActive
+                    let isPurring = !snackGameActive && (pet.isPurring || (t - pet.lastPetTime) < 0.35)
+                    let walk: (normX: CGFloat, facingRight: Bool) = snackGameActive
+                        ? (snackGame.currentNormX, snackGame.facingRight)
+                        : walkState.step(
+                            now: t,
+                            isPurring: isPurring,
+                            isTyping: isTyping,
+                            isDancing: isDancing,
+                            petNormalizedX: pet.petNormalizedX
+                        )
                     Canvas { context, size in
+                        if snackGameActive {
+                            snackGame.step(now: t, size: size) {
+                                PulseFeedbackService.shared.playTap()
+                                pet.boostMood(1.5)
+                            }
+                        }
                         drawScene(
                             context: &context,
                             size: size,
@@ -238,6 +404,20 @@ struct CyberPetModuleView: View {
                             bass: bass,
                             accent: badgeAccent
                         )
+                        if snackGameActive {
+                            for snack in snackGame.snacks {
+                                let sx = snack.xRatio * size.width
+                                let txt = Text(snack.emoji).font(.system(size: 9))
+                                context.draw(txt, at: CGPoint(x: sx, y: snack.y))
+                            }
+                            if t - snackGame.catchFlashTime < 0.45 {
+                                let petX = max(18, min(size.width - 18, walk.normX * size.width))
+                                let plus = Text("+1")
+                                    .font(fontManager.font(size: 8.5, bold: true))
+                                    .foregroundColor(.yellow)
+                                context.draw(plus, at: CGPoint(x: petX, y: 6))
+                            }
+                        }
                     }
                 }
                 .background(Color.black)
@@ -246,7 +426,11 @@ struct CyberPetModuleView: View {
                     TouchBarTouchOverlay(
                         onTouchDown: { x in
                             let w = max(1, geo.size.width)
-                            let norm = min(0.9, max(0.1, x / w))
+                            let norm = min(0.92, max(0.08, x / w))
+                            if snackGameActive {
+                                snackGame.targetNormX = norm
+                                return
+                            }
                             let now = Date.timeIntervalSinceReferenceDate
                             if now - lastTapTime < 0.35 && abs(x - lastTapX) < 36 {
                                 lastTapTime = 0
@@ -260,8 +444,15 @@ struct CyberPetModuleView: View {
                         },
                         onTouchMove: { x in
                             let w = max(1, geo.size.width)
-                            let norm = min(0.9, max(0.1, x / w))
+                            let norm = min(0.92, max(0.08, x / w))
+                            if snackGameActive {
+                                snackGame.targetNormX = norm
+                                return
+                            }
                             pet.handlePetting(normalizedX: norm)
+                        },
+                        onCancelTouch: {
+                            lastTapTime = 0
                         }
                     )
                 )
@@ -288,6 +479,14 @@ struct CyberPetModuleView: View {
 
     private func cycleSkin() {
         PulseFeedbackService.shared.playTap()
+        if autoSkinEnabled {
+            if isDaytime {
+                skinRaw = (skin == .cat ? CyberPetSkin.duck : CyberPetSkin.cat).rawValue
+            } else {
+                skinRaw = (skin == .ghost ? CyberPetSkin.alien : CyberPetSkin.ghost).rawValue
+            }
+            return
+        }
         let all = CyberPetSkin.allCases
         let idx = all.firstIndex(of: skin) ?? 0
         skinRaw = all[(idx + 1) % all.count].rawValue

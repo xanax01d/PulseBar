@@ -5,6 +5,9 @@ struct GitRepoSnapshot {
     var repoPath: String = ""
     var branch: String = "-"
     var dirtyCount: Int = 0
+    var diffAddedLines: Int = 0
+    var diffDeletedLines: Int = 0
+    var lastCommitDate: Date? = nil
     var aheadCount: Int = 0
     var behindCount: Int = 0
     var stashCount: Int = 0
@@ -12,6 +15,20 @@ struct GitRepoSnapshot {
     var statusMessage: String = ""
     var isError: Bool = false
     var isBusy: Bool = false
+
+    var hasDiffStats: Bool {
+        diffAddedLines > 0 || diffDeletedLines > 0
+    }
+
+    var hoursSinceLastCommit: Int {
+        guard let lastCommitDate else { return 0 }
+        return max(0, Int(Date().timeIntervalSince(lastCommitDate) / 3600))
+    }
+
+    var isUncommittedReminderDue: Bool {
+        guard dirtyCount > 0, let lastCommitDate else { return false }
+        return Date().timeIntervalSince(lastCommitDate) > 7200
+    }
 }
 
 final class GitModuleService: ObservableObject {
@@ -212,6 +229,17 @@ final class GitModuleService: ObservableObject {
         let statusRes = execGit(["status", "--porcelain"], in: path)
         let lines = statusRes.stdout.split(separator: "\n", omittingEmptySubsequences: true)
 
+        let diffStats = readDiffStats(in: path)
+
+        var lastCommitDate: Date? = nil
+        let logRes = execGit(["log", "-1", "--format=%ct"], in: path)
+        if logRes.exitCode == 0 {
+            let trimmed = logRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let ts = TimeInterval(trimmed) {
+                lastCommitDate = Date(timeIntervalSince1970: ts)
+            }
+        }
+
         var ahead = 0
         var behind = 0
         let revRes = execGit(["rev-list", "--left-right", "--count", "@{u}...HEAD"], in: path)
@@ -236,6 +264,9 @@ final class GitModuleService: ObservableObject {
             repoPath: path,
             branch: branch.isEmpty ? "HEAD" : branch,
             dirtyCount: lines.count,
+            diffAddedLines: diffStats.added,
+            diffDeletedLines: diffStats.deleted,
+            lastCommitDate: lastCommitDate,
             aheadCount: ahead,
             behindCount: behind,
             stashCount: stashLines.count,
@@ -243,6 +274,28 @@ final class GitModuleService: ObservableObject {
             statusMessage: previousMsg,
             isError: isError,
             isBusy: false
+        )
+    }
+
+    private func readDiffStats(in path: String) -> (added: Int, deleted: Int) {
+        let headDiff = execGit(["diff", "HEAD", "--shortstat"], in: path)
+        if headDiff.exitCode == 0 {
+            return Self.parseShortStat(headDiff.stdout)
+        }
+        let unstaged = Self.parseShortStat(execGit(["diff", "--shortstat"], in: path).stdout)
+        let staged = Self.parseShortStat(execGit(["diff", "--cached", "--shortstat"], in: path).stdout)
+        return (unstaged.added + staged.added, unstaged.deleted + staged.deleted)
+    }
+
+    private static func parseShortStat(_ output: String) -> (added: Int, deleted: Int) {
+        func extractCount(pattern: String) -> Int {
+            guard let range = output.range(of: pattern, options: .regularExpression) else { return 0 }
+            let digits = output[range].prefix { $0.isNumber }
+            return Int(digits) ?? 0
+        }
+        return (
+            extractCount(pattern: #"\d+(?=\s+insertion)"#),
+            extractCount(pattern: #"\d+(?=\s+deletion)"#)
         )
     }
 

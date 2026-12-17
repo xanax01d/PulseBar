@@ -8,6 +8,7 @@ final class PulseTouchHostingView<Content: View>: NSHostingView<Content> {
 
     private var initialTouches: [ObjectIdentifier: NSPoint] = [:]
     private var latestTouches: [ObjectIdentifier: NSPoint] = [:]
+    private var primaryTouchKey: ObjectIdentifier? = nil
     private var peakTouchCount: Int = 0
 
     required init(rootView: Content) {
@@ -30,6 +31,9 @@ final class PulseTouchHostingView<Content: View>: NSHostingView<Content> {
         for t in active {
             let key = ObjectIdentifier(t.identity as AnyObject)
             let pt = t.location(in: self)
+            if primaryTouchKey == nil {
+                primaryTouchKey = key
+            }
             if initialTouches[key] == nil {
                 initialTouches[key] = pt
             }
@@ -62,6 +66,7 @@ final class PulseTouchHostingView<Content: View>: NSHostingView<Content> {
             evaluateGesture()
             initialTouches.removeAll()
             latestTouches.removeAll()
+            primaryTouchKey = nil
             peakTouchCount = 0
         }
         super.touchesEnded(with: event)
@@ -70,13 +75,15 @@ final class PulseTouchHostingView<Content: View>: NSHostingView<Content> {
     override func touchesCancelled(with event: NSEvent) {
         initialTouches.removeAll()
         latestTouches.removeAll()
+        primaryTouchKey = nil
         peakTouchCount = 0
         super.touchesCancelled(with: event)
     }
 
     private func evaluateGesture() {
-        guard let (firstKey, startPt) = initialTouches.first,
-              let endPt = latestTouches[firstKey] else {
+        guard let key = primaryTouchKey ?? initialTouches.keys.first,
+              let startPt = initialTouches[key],
+              let endPt = latestTouches[key] else {
             return
         }
         let dx = endPt.x - startPt.x
@@ -129,6 +136,9 @@ struct PulseMainTouchBarView: View {
     @ObservedObject var sleepPrivacy: SleepAndPrivacyService
     @ObservedObject var cyberPet: CyberPetService
     @ObservedObject var gitService: GitModuleService
+    @ObservedObject var downloader: VideoDownloaderService
+    @ObservedObject var serverMonitor: ServerMonitorService
+    @ObservedObject var vpnService: VPNRadarService
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
     var onModeSelected: (PulseMode) -> Void
@@ -140,8 +150,10 @@ struct PulseMainTouchBarView: View {
     var onMusicToggleShuffle: () -> Void
     var onMusicToggleRepeat: () -> Void
     var onBluetoothCycleOutput: () -> Void
+    var onBluetoothRefresh: () -> Void
     var onMixerSetVolume: (String, Double) -> Void
     var onMixerToggleMute: (String, Bool) -> Void
+    var onMixerSetAllMuted: (Bool) -> Void
     var onVPNRefresh: () -> Void
     var onVPNToggle: () -> Void
     var onServersRefresh: () -> Void
@@ -150,12 +162,16 @@ struct PulseMainTouchBarView: View {
     var onEmptyTrash: () -> Void
     var onStartDownload: (String) -> Void
     var onCancelDownload: () -> Void
+    var onDismissClipboardDownload: () -> Void
     var onOpenDownloadedFile: (URL) -> Void
     var onRevealDownloadedFile: (URL) -> Void
     var onDownloadToggleFormat: () -> Void
 
     @State private var isMenuOpen = false
     @State private var showRatesInsteadOfWeather = false
+    @State private var showHourlyForecast = false
+    @State private var hourlyHideWorkItem: DispatchWorkItem? = nil
+    @AppStorage("pulsebar.keySpark") private var keySparkEnabled: Bool = false
 
     var body: some View {
         Group {
@@ -180,6 +196,31 @@ struct PulseMainTouchBarView: View {
                 state.registerInteraction()
             }
         )
+    }
+
+    private func toggleHourlyForecastBanner() {
+        hourlyHideWorkItem?.cancel()
+        if showHourlyForecast {
+            showHourlyForecast = false
+            showRatesInsteadOfWeather = true
+            return
+        }
+        if showRatesInsteadOfWeather {
+            showRatesInsteadOfWeather = false
+            return
+        }
+        if !state.weatherFinance.hourlyForecast.isEmpty {
+            showHourlyForecast = true
+            let item = DispatchWorkItem {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showHourlyForecast = false
+                }
+            }
+            hourlyHideWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: item)
+        } else {
+            showRatesInsteadOfWeather = true
+        }
     }
 
     private var activeContent: some View {
@@ -215,7 +256,7 @@ struct PulseMainTouchBarView: View {
                                     Image(systemName: mode.icon)
                                         .font(.system(size: 8, weight: .bold))
                                     Text(mode.rawValue)
-                                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                                        .font(fontManager.font(size: 8, bold: true))
                                 }
                                 .foregroundColor(isSelected ? .black : .white.opacity(0.85))
                                 .padding(.horizontal, 3.5)
@@ -236,12 +277,12 @@ struct PulseMainTouchBarView: View {
                             .fill(context.autoMorphEnabled ? Color.black : Color.white.opacity(0.4))
                             .frame(width: 5, height: 5)
                         Text("AUTO")
-                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .font(fontManager.font(size: 9, bold: true))
                     }
                     .foregroundColor(context.autoMorphEnabled ? .black : .white.opacity(0.6))
                     .padding(.horizontal, 7)
                     .frame(height: 22)
-                    .background(context.autoMorphEnabled ? Color.green : Color.white.opacity(0.08))
+                    .background(context.autoMorphEnabled ? themeManager.accent(for: .green) : Color.white.opacity(0.08))
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
@@ -270,104 +311,197 @@ struct PulseMainTouchBarView: View {
                 .buttonStyle(.plain)
                 .fixedSize()
 
-                // Active Module Content
+                // Active Module Content (or temporary 12h Hourly Forecast strip)
                 ZStack(alignment: .leading) {
-                    switch context.currentMode {
-                    case .hud:
-                        HUDModuleView(snapshot: state.hudSnapshot)
-                    case .power:
-                        PowerModuleView(snapshot: state.powerSnapshot)
-                    case .music:
-                        MusicModuleView(
-                            snapshot: state.musicSnapshot,
-                            onPlayPause: onMusicPlayPause,
-                            onNext: onMusicNext,
-                            onPrevious: onMusicPrev,
-                            onSeek: onMusicSeek,
-                            onToggleLike: onMusicToggleLike,
-                            onToggleShuffle: onMusicToggleShuffle,
-                            onToggleRepeat: onMusicToggleRepeat
-                        )
-                    case .bluetooth:
-                        BluetoothModuleView(
-                            snapshot: state.bluetoothSnapshot,
-                            onCycleOutput: onBluetoothCycleOutput
-                        )
-                    case .mixer:
-                        MixerModuleView(
-                            snapshot: state.mixerSnapshot,
-                            onSetVolume: onMixerSetVolume,
-                            onToggleMute: onMixerToggleMute
-                        )
-                    case .vpn:
-                        VPNModuleView(snapshot: state.vpnSnapshot, onRefresh: onVPNRefresh, onToggleVPN: onVPNToggle)
-                    case .servers:
-                        ServersModuleView(servers: state.serverStatuses, onRefresh: onServersRefresh)
-                    case .notifications:
-                        NotificationsModuleView(
-                            badges: state.notificationBadges,
-                            capturedCount: state.capturedNotifications.count,
-                            latestNotification: state.capturedNotifications.first,
-                            onToggleDrawer: onToggleNotificationsDrawer,
-                            onActivateApp: onActivateApp
-                        )
-                    case .apps:
-                        AppActionsModuleView(profile: state.appProfile)
-                    case .disk:
-                        DiskWiFiModuleView(snapshot: state.storageWiFi, onEmptyTrash: onEmptyTrash)
-                    case .downloads:
-                        DownloaderModuleView(
-                            snapshot: state.downloadRadar,
-                            onStartDownload: onStartDownload,
-                            onCancelDownload: onCancelDownload,
-                            onOpenFile: onOpenDownloadedFile,
-                            onRevealFile: onRevealDownloadedFile,
-                            onToggleFormat: onDownloadToggleFormat
-                        )
-                    case .visualizer:
-                        VisualizerModuleView(
-                            spectrum: audioSpectrum,
-                            accentColor: themeManager.accent(for: context.currentMode.accent)
-                        )
-                    case .pet:
-                        CyberPetModuleView(
-                            pet: cyberPet,
-                            spectrum: audioSpectrum
-                        )
-                    case .git:
-                        GitModuleView(service: gitService)
-                    case .meme:
-                        MemeMonitorView(
-                            cpuPercent: state.hudSnapshot.cpuUsagePercent,
-                            cpuTemp: state.powerSnapshot.cpuTempCelsius,
-                            batteryPercent: state.powerSnapshot.batteryPercent,
-                            isCharging: state.powerSnapshot.isCharging,
-                            wifiConnected: state.storageWiFi.wifiConnected,
-                            pet: cyberPet
-                        )
-                    case .lava:
-                        NeonLavaView(spectrum: audioSpectrum)
-                    case .stick:
-                        StickmanFightView()
-                    case .sleep:
-                        SleepPrivacyModuleView(service: sleepPrivacy)
+                    if showHourlyForecast && !state.weatherFinance.hourlyForecast.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(state.weatherFinance.hourlyForecast) { pt in
+                                    HStack(spacing: 3) {
+                                        Text(pt.hourLabel)
+                                            .font(fontManager.font(size: 9, bold: false))
+                                            .foregroundColor(.white.opacity(0.65))
+                                        Text(pt.icon)
+                                            .font(.system(size: 10))
+                                        Text(pt.tempText)
+                                            .font(fontManager.font(size: 10, bold: true))
+                                            .foregroundColor(themeManager.accent(for: .cyan))
+                                    }
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.08))
+                                    .cornerRadius(4)
+                                }
+                            }
+                        }
+                        .onTapGesture {
+                            hourlyHideWorkItem?.cancel()
+                            showHourlyForecast = false
+                        }
+                    } else {
+                        switch context.currentMode {
+                        case .hud:
+                            HUDModuleView(snapshot: state.hudSnapshot)
+                        case .power:
+                            PowerModuleView(snapshot: state.powerSnapshot)
+                        case .music:
+                            MusicModuleView(
+                                snapshot: state.musicSnapshot,
+                                onPlayPause: onMusicPlayPause,
+                                onNext: onMusicNext,
+                                onPrevious: onMusicPrev,
+                                onSeek: onMusicSeek,
+                                onToggleLike: onMusicToggleLike,
+                                onToggleShuffle: onMusicToggleShuffle,
+                                onToggleRepeat: onMusicToggleRepeat
+                            )
+                        case .bluetooth:
+                            BluetoothModuleView(
+                                snapshot: state.bluetoothSnapshot,
+                                onCycleOutput: onBluetoothCycleOutput,
+                                onRefresh: onBluetoothRefresh
+                            )
+                        case .mixer:
+                            MixerModuleView(
+                                snapshot: state.mixerSnapshot,
+                                onSetVolume: onMixerSetVolume,
+                                onToggleMute: onMixerToggleMute,
+                                onSetAllMuted: onMixerSetAllMuted
+                            )
+                        case .vpn:
+                            VPNModuleView(snapshot: state.vpnSnapshot, onRefresh: onVPNRefresh, onToggleVPN: onVPNToggle)
+                        case .servers:
+                            ServersModuleView(servers: state.serverStatuses, onRefresh: onServersRefresh)
+                        case .notifications:
+                            NotificationsModuleView(
+                                badges: sleepPrivacy.isPrivacyMode ? [] : state.notificationBadges,
+                                capturedCount: sleepPrivacy.isPrivacyMode ? 0 : state.capturedNotifications.count,
+                                latestNotification: sleepPrivacy.isPrivacyMode ? nil : state.capturedNotifications.first,
+                                onToggleDrawer: onToggleNotificationsDrawer,
+                                onActivateApp: onActivateApp
+                            )
+                        case .apps:
+                            AppActionsModuleView(profile: state.appProfile)
+                        case .disk:
+                            DiskWiFiModuleView(snapshot: state.storageWiFi, onEmptyTrash: onEmptyTrash)
+                        case .downloads:
+                            DownloaderModuleView(
+                                snapshot: state.downloadRadar,
+                                onStartDownload: onStartDownload,
+                                onCancelDownload: onCancelDownload,
+                                onOpenFile: onOpenDownloadedFile,
+                                onRevealFile: onRevealDownloadedFile,
+                                onToggleFormat: onDownloadToggleFormat,
+                                onDismissClipboard: onDismissClipboardDownload
+                            )
+                        case .visualizer:
+                            VisualizerModuleView(
+                                spectrum: audioSpectrum,
+                                accentColor: themeManager.accent(for: context.currentMode.accent)
+                            )
+                        case .pet:
+                            CyberPetModuleView(
+                                pet: cyberPet,
+                                spectrum: audioSpectrum
+                            )
+                        case .git:
+                            GitModuleView(service: gitService)
+                        case .meme:
+                            MemeMonitorView(
+                                cpuPercent: state.hudSnapshot.cpuUsagePercent,
+                                cpuTemp: state.powerSnapshot.cpuTempCelsius,
+                                batteryPercent: state.powerSnapshot.batteryPercent,
+                                isCharging: state.powerSnapshot.isCharging,
+                                wifiConnected: state.storageWiFi.wifiConnected,
+                                pet: cyberPet
+                            )
+                        case .lava:
+                            NeonLavaView(spectrum: audioSpectrum)
+                        case .stick:
+                            StickmanFightView()
+                        case .sleep:
+                            SleepPrivacyModuleView(service: sleepPrivacy)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
 
+                // Auto-captured Clipboard Media URL Pill (when outside DL tab)
+                if let clipURL = downloader.detectedClipboardURL,
+                   let mediaLabel = downloader.detectedMediaLabel,
+                   context.currentMode != .downloads {
+                    HStack(spacing: 3) {
+                        Button(action: {
+                            PulseFeedbackService.shared.playTap()
+                            onStartDownload(clipURL)
+                            onDismissClipboardDownload()
+                        }) {
+                            HStack(spacing: 2) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(mediaLabel)
+                                    .font(fontManager.font(size: 9, bold: true))
+                            }
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 3)
+                            .background(themeManager.accent(for: .cyan))
+                            .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: onDismissClipboardDownload) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(.white.opacity(0.65))
+                                .padding(3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .fixedSize()
+                }
+
+                // Persistent Alert Beacon for Down Server or Dropped VPN
+                if serverMonitor.hasDownServer || vpnService.isVPNAlertActive {
+                    Button(action: {
+                        PulseFeedbackService.shared.playTap()
+                        onModeSelected(serverMonitor.hasDownServer ? .servers : .vpn)
+                    }) {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(serverMonitor.hasDownServer ? Color.red : themeManager.accent(for: .yellow))
+                                .frame(width: 6, height: 6)
+                            Text(serverMonitor.hasDownServer ? "SRV!" : "VPN!")
+                                .font(fontManager.font(size: 9, bold: true))
+                                .foregroundColor(serverMonitor.hasDownServer ? .red : themeManager.accent(for: .yellow))
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.08))
+                        .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+
                 // Live Privacy / Sleep Timer indicator dot
-                if sleepPrivacy.privacy.anyActive || sleepPrivacy.sleepTargetDate != nil {
+                if sleepPrivacy.privacy.anyActive || sleepPrivacy.sleepTargetDate != nil || sleepPrivacy.isPrivacyMode {
                     HStack(spacing: 4) {
                         if sleepPrivacy.privacy.anyActive {
                             Circle()
                                 .fill(Color.red)
                                 .frame(width: 6, height: 6)
                         }
+                        if sleepPrivacy.isPrivacyMode {
+                            Image(systemName: "eye.slash.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(themeManager.accent(for: .indigo))
+                        }
                         if sleepPrivacy.sleepTargetDate != nil {
                             Text("💤\(sleepPrivacy.remainingSeconds / 60)m")
                                 .font(fontManager.font(size: 9, bold: true))
-                                .foregroundColor(.indigo)
+                                .foregroundColor(themeManager.accent(for: .indigo))
                         }
                     }
                     .padding(.horizontal, 5)
@@ -377,14 +511,14 @@ struct PulseMainTouchBarView: View {
                     .fixedSize()
                 }
 
-                // Weather / Currency Pill (tap to toggle)
-                Button(action: { showRatesInsteadOfWeather.toggle() }) {
+                // Weather / Hourly Forecast / Currency Pill (tap to cycle)
+                Button(action: { toggleHourlyForecastBanner() }) {
                     HStack(spacing: 4) {
                         if showRatesInsteadOfWeather {
                             Text(state.weatherFinance.combinedRatesText)
                                 .font(fontManager.font(size: 10, bold: true))
                                 .monospacedDigit()
-                                .foregroundColor(.yellow)
+                                .foregroundColor(themeManager.accent(for: .yellow))
                         } else {
                             Text(state.weatherFinance.weatherIcon)
                                 .font(.system(size: 11))
@@ -413,6 +547,7 @@ struct PulseMainTouchBarView: View {
                     .cornerRadius(5)
                     .fixedSize()
                     .onTapGesture(count: 2) {
+                        audioSpectrum.start()
                         withAnimation(.easeInOut(duration: 0.25)) {
                             state.isIdleSaverActive = true
                         }
@@ -422,6 +557,28 @@ struct PulseMainTouchBarView: View {
         .padding(.horizontal, 2)
         .frame(maxWidth: .infinity, maxHeight: 30)
         .background(Color.black)
+        .overlay(
+            Group {
+                if keySparkEnabled {
+                    KeySparkOverlayView(
+                        pet: cyberPet,
+                        accentColor: themeManager.accent(for: context.currentMode.accent)
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+        )
+        .overlay(alignment: .bottom) {
+            if let prog = downloader.activeDownloadProgress {
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(themeManager.accent(for: .cyan))
+                        .frame(width: max(4, geo.size.width * CGFloat(prog)), height: 2)
+                }
+                .frame(height: 2)
+                .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -456,6 +613,9 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
     private var appObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
+    private var musicObserver: NSObjectProtocol?
+    private var btObserver: NSObjectProtocol?
+    private var backgroundTickCount: Int = 0
 
     private(set) var isPresented = false
     private var userWantsPresented = true
@@ -640,17 +800,49 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
         ) { [weak self] _ in
             self?.reinforcePresenceIfNeeded()
         }
+
+        mixerService.onExternalChange = { [weak self] in
+            self?.mixerService.fetchSnapshot { snap in
+                self?.state.mixerSnapshot = snap
+            }
+        }
+
+        musicObserver = NotificationCenter.default.addObserver(
+            forName: MusicService.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.musicService.fetchSnapshot { snap in
+                self?.state.musicSnapshot = snap
+            }
+        }
+
+        btObserver = NotificationCenter.default.addObserver(
+            forName: BluetoothService.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.bluetoothService.fetchSnapshot { snap in
+                self?.state.bluetoothSnapshot = snap
+            }
+        }
     }
 
     private func stopMonitoring() {
         timer?.invalidate()
         timer = nil
+        mixerService.onExternalChange = nil
         for obs in [appObserver, spaceObserver, wakeObserver].compactMap({ $0 }) {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        for obs in [musicObserver, btObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(obs)
         }
         appObserver = nil
         spaceObserver = nil
         wakeObserver = nil
+        musicObserver = nil
+        btObserver = nil
     }
 
     private func updateMetrics() {
@@ -679,10 +871,35 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
             audioSpectrum.stop()
         }
 
-        if (context.currentMode == .pet || context.currentMode == .meme) && !state.isIdleSaverActive {
+        let keySparkOn = UserDefaults.standard.bool(forKey: "pulsebar.keySpark")
+        if ((context.currentMode == .pet || context.currentMode == .meme) || keySparkOn) && !state.isIdleSaverActive {
             cyberPetService.startMonitoring()
         } else {
             cyberPetService.stopMonitoring()
+        }
+
+        backgroundTickCount += 1
+        if backgroundTickCount % 2 == 0 {
+            downloaderService.checkClipboard()
+            let duckOn = UserDefaults.standard.bool(forKey: AudioMixerService.voiceDuckingDefaultsKey)
+            let autoPauseOn = UserDefaults.standard.bool(forKey: AudioMixerService.autoPauseOnCallDefaultsKey)
+            if (duckOn || autoPauseOn) && context.currentMode != .mixer {
+                mixerService.fetchSnapshot { [weak self] snap in
+                    self?.state.mixerSnapshot = snap
+                }
+            }
+        }
+        if backgroundTickCount % 10 == 0 {
+            if context.currentMode != .servers {
+                serverService.fetchStatuses { [weak self] list in
+                    self?.state.serverStatuses = list
+                }
+            }
+            if context.currentMode != .vpn {
+                vpnService.fetchSnapshot { [weak self] snap in
+                    self?.state.vpnSnapshot = snap
+                }
+            }
         }
 
         switch context.currentMode {
@@ -755,7 +972,7 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
             break
         }
 
-        if context.currentMode != .power {
+        if context.currentMode != .power && context.currentMode != .meme {
             let power = PulseHardwareSensors.readSnapshot()
             context.evaluateTelemetry(
                 cpuTemp: power.cpuTempCelsius,
@@ -786,6 +1003,9 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                 sleepPrivacy: sleepPrivacyService,
                 cyberPet: cyberPetService,
                 gitService: gitService,
+                downloader: downloaderService,
+                serverMonitor: serverService,
+                vpnService: vpnService,
                 onModeSelected: { [weak self] mode in
                     PulseFeedbackService.shared.playTap()
                     self?.context.selectManualMode(mode)
@@ -809,7 +1029,8 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                 },
                 onMusicToggleLike: { [weak self] in
                     guard let self = self else { return }
-                    self.musicService.toggleLike(app: self.state.musicSnapshot.activeApp)
+                    let snap = self.state.musicSnapshot
+                    self.musicService.toggleLike(app: snap.activeApp, track: snap.track, artist: snap.artist)
                 },
                 onMusicToggleShuffle: { [weak self] in
                     guard let self = self else { return }
@@ -826,6 +1047,11 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                         self.state.bluetoothSnapshot = snap
                     }
                 },
+                onBluetoothRefresh: { [weak self] in
+                    self?.bluetoothService.fetchSnapshot { snap in
+                        self?.state.bluetoothSnapshot = snap
+                    }
+                },
                 onMixerSetVolume: { [weak self] id, vol in
                     self?.mixerService.setVolume(channelID: id, volume: vol)
                 },
@@ -833,6 +1059,13 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                     self?.mixerService.toggleMute(channelID: id, currentMuted: muted)
                     self?.mixerService.fetchSnapshot { snap in
                         self?.state.mixerSnapshot = snap
+                    }
+                },
+                onMixerSetAllMuted: { [weak self] muted in
+                    self?.mixerService.setAllMuted(muted) {
+                        self?.mixerService.fetchSnapshot { snap in
+                            self?.state.mixerSnapshot = snap
+                        }
                     }
                 },
                 onVPNRefresh: { [weak self] in
@@ -891,6 +1124,9 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                     self?.downloaderService.fetchSnapshot { snap in
                         self?.state.downloadRadar = snap
                     }
+                },
+                onDismissClipboardDownload: { [weak self] in
+                    self?.downloaderService.dismissDetectedClipboardURL()
                 },
                 onOpenDownloadedFile: { [weak self] url in
                     self?.downloaderService.openFile(url)

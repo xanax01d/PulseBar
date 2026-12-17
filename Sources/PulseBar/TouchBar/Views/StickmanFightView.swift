@@ -222,7 +222,7 @@ final class StickmanEngine: ObservableObject {
         }
     }
 
-    func step(time: TimeInterval, size: CGSize) {
+    func step(time: TimeInterval, size: CGSize, isOverheated: Bool = false) {
         if !hasInitializedWidth && size.width > 10 {
             hasInitializedWidth = true
             fieldWidth = size.width
@@ -235,7 +235,8 @@ final class StickmanEngine: ObservableObject {
             lastTick = time
             return
         }
-        let dt = CGFloat(min(0.05, max(0.005, time - lastTick)))
+        let rawDt = CGFloat(min(0.05, max(0.005, time - lastTick)))
+        let dt = isOverheated ? rawDt * 1.55 : rawDt
         lastTick = time
 
         for i in waves.indices {
@@ -440,6 +441,15 @@ final class StickmanEngine: ObservableObject {
                 }
             }
 
+            if isOverheated && abs(fighters[i].vx) > 45 && Int.random(in: 0...4) == 0 && sparks.count < 28 {
+                sparks.append(HitSpark(
+                    x: fighters[i].x - (fighters[i].facingRight ? 4 : -4),
+                    y: size.height - 8 - fighters[i].y,
+                    life: 0.65,
+                    color: Int.random(in: 0...1) == 0 ? .orange : .red
+                ))
+            }
+
             fighters[i].x += fighters[i].vx * dt
             if abs(fighters[i].vx) > 115 {
                 fighters[i].vx *= pow(0.15, dt)
@@ -482,12 +492,13 @@ struct StickmanFightView: View {
 
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
+                let thermal = PlaygroundThermalMonitor.shared.currentState()
                 Canvas { context, size in
                     if engine.mode != savedMode {
                         engine.setMode(savedMode)
                     }
-                    engine.step(time: t, size: size)
-                    drawArena(context: &context, size: size, accent: accent)
+                    engine.step(time: t, size: size, isOverheated: thermal.isOverheated)
+                    drawArena(context: &context, size: size, accent: accent, isOverheated: thermal.isOverheated)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: 28)
@@ -514,9 +525,9 @@ struct StickmanFightView: View {
         engine.setMode(next)
     }
 
-    private func drawArena(context: inout GraphicsContext, size: CGSize, accent: Color) {
+    private func drawArena(context: inout GraphicsContext, size: CGSize, accent: Color, isOverheated: Bool = false) {
         let floorY = size.height - 2.5
-        context.fill(Path(CGRect(x: 0, y: floorY, width: size.width, height: 1.5)), with: .color(accent.opacity(0.32)))
+        context.fill(Path(CGRect(x: 0, y: floorY, width: size.width, height: 1.5)), with: .color((isOverheated ? Color.orange : accent).opacity(0.35)))
 
         for w in engine.waves {
             let r = CGRect(x: w.x - w.radius, y: floorY - w.radius * 0.5, width: w.radius * 2, height: w.radius)
@@ -529,6 +540,16 @@ struct StickmanFightView: View {
         }
 
         for f in engine.fighters where f.respawnTimer <= 0 {
+            if isOverheated {
+                let dir: CGFloat = f.facingRight ? 1 : -1
+                for trailIdx in 1...2 {
+                    let tx = f.x - dir * CGFloat(trailIdx) * 4.5
+                    let ty = floorY - f.y - 9.0
+                    let r = CGRect(x: tx - 2.5, y: ty - 3.5, width: 5, height: 7)
+                    let trailCol: Color = trailIdx == 1 ? .orange : .red
+                    context.fill(Path(ellipseIn: r), with: .color(trailCol.opacity(0.38 / Double(trailIdx))))
+                }
+            }
             drawStickman(context: &context, f: f, floorY: floorY)
         }
 

@@ -7,6 +7,7 @@ struct DownloaderModuleView: View {
     var onOpenFile: (URL) -> Void
     var onRevealFile: (URL) -> Void
     var onToggleFormat: (() -> Void)? = nil
+    var onDismissClipboard: (() -> Void)? = nil
     @ObservedObject private var fontManager = PulseFontManager.shared
 
     @State private var showHistory = false
@@ -58,7 +59,7 @@ struct DownloaderModuleView: View {
                         Image(systemName: snapshot.isDirectFile ? "arrow.down.doc.fill" : "arrow.down.circle.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(.black)
-                        Text(shortHost(snapshot.clipboardHost))
+                        Text(snapshot.mediaLabel ?? shortHost(snapshot.clipboardHost))
                             .font(.system(size: 10, weight: .heavy, design: .rounded))
                             .foregroundColor(.black)
                             .lineLimit(1)
@@ -69,6 +70,25 @@ struct DownloaderModuleView: View {
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
+
+                if snapshot.mediaLabel != nil {
+                    Button(action: {
+                        PulseFeedbackService.shared.playTap()
+                        if let custom = onDismissClipboard {
+                            custom()
+                        } else {
+                            VideoDownloaderService.sharedInstance?.dismissDetectedClipboardURL()
+                        }
+                    }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.75))
+                            .frame(width: 20, height: 22)
+                            .background(Color.white.opacity(0.09))
+                            .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 if !snapshot.isDirectFile {
                     let activeFormat = localFormat ?? snapshot.format

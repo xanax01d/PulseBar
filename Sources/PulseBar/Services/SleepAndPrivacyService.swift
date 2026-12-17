@@ -20,12 +20,30 @@ struct PrivacySnapshot {
 }
 
 final class SleepAndPrivacyService: ObservableObject {
+    static let privacyModeDefaultsKey = "pulsebar.privacyScreenShareMode"
+    static let privacyModeDidChangeNotification = Notification.Name("pulsebar.privacyModeDidChange")
+
+    static var isPrivacyScreenShareEnabled: Bool {
+        UserDefaults.standard.bool(forKey: privacyModeDefaultsKey)
+    }
+
     @Published var privacy = PrivacySnapshot()
     @Published var sleepTargetDate: Date? = nil
     @Published var remainingSeconds: Int = 0
     @Published var isCaffeinated: Bool = false
     @Published var selectedAction: SleepTimerAction = .sleep
     @Published var isMicMuted: Bool = false
+    @Published var isPrivacyMode: Bool = UserDefaults.standard.bool(forKey: privacyModeDefaultsKey) {
+        didSet {
+            guard oldValue != isPrivacyMode else { return }
+            UserDefaults.standard.set(isPrivacyMode, forKey: Self.privacyModeDefaultsKey)
+            NotificationCenter.default.post(
+                name: Self.privacyModeDidChangeNotification,
+                object: nil,
+                userInfo: ["isPrivacyMode": isPrivacyMode]
+            )
+        }
+    }
 
     private let queue = DispatchQueue(label: "com.pulsebar.sleepprivacy", qos: .utility)
     private var assertionID: IOPMAssertionID = 0
@@ -35,6 +53,14 @@ final class SleepAndPrivacyService: ObservableObject {
         if isCaffeinated {
             IOPMAssertionRelease(assertionID)
         }
+    }
+
+    func togglePrivacyMode() {
+        isPrivacyMode.toggle()
+    }
+
+    func setPrivacyMode(_ enabled: Bool) {
+        isPrivacyMode = enabled
     }
 
     func toggleCaffeinate() {

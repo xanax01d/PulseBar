@@ -5,6 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PulseMediaInfo : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *artist;
+@property (nonatomic, copy, nullable) NSString *bundleIdentifier;
 @property (nonatomic, assign) double duration;
 @property (nonatomic, assign) double elapsedTime;
 @property (nonatomic, assign) BOOL isPlaying;

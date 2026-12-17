@@ -32,6 +32,26 @@ struct SleepPrivacyModuleView: View {
             }
             .buttonStyle(.plain)
 
+            // Privacy / Screen-Share Mode Toggle
+            Button(action: {
+                PulseFeedbackService.shared.playTap()
+                service.togglePrivacyMode()
+            }) {
+                HStack(spacing: 3) {
+                    Image(systemName: service.isPrivacyMode ? "eye.slash.fill" : "eye")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(service.isPrivacyMode ? .black : .purple)
+                    Text(service.isPrivacyMode ? "MASK" : "SHARE")
+                        .font(fontManager.font(size: 8.5, bold: true))
+                        .foregroundColor(service.isPrivacyMode ? .black : .white.opacity(0.85))
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(service.isPrivacyMode ? Color.purple : Color.white.opacity(0.09))
+                .cornerRadius(6)
+            }
+            .buttonStyle(.plain)
+
             // Caffeinate / Keep-Awake Toggle
             Button(action: { service.toggleCaffeinate() }) {
                 HStack(spacing: 3) {

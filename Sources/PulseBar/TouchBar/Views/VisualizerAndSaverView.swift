@@ -10,6 +10,10 @@ enum VisualizerStyle: Int, CaseIterable {
     case cyberFire = 6
     case sonarPulse = 7
     case cyberParticles = 8
+    case ferrofluid = 9
+    case laserShow = 10
+    case synthHorizon = 11
+    case vintageVU = 12
 
     var title: String {
         switch self {
@@ -22,6 +26,10 @@ enum VisualizerStyle: Int, CaseIterable {
         case .cyberFire: return "FIRE"
         case .sonarPulse: return "SONR"
         case .cyberParticles: return "STAR"
+        case .ferrofluid: return "FERRO"
+        case .laserShow: return "LASER"
+        case .synthHorizon: return "HORZN"
+        case .vintageVU: return "VU"
         }
     }
 }
@@ -38,6 +46,39 @@ enum ScreensaverEffect: String, CaseIterable, Codable {
     case sonarPulse = "Sonar Sweep"
     case pixelMatrix = "Pixel Matrix"
     case rta = "RTA Studio"
+    case alwaysOnClock = "Always-On Clock"
+    case matrixCode = "Matrix Code"
+    case autoShuffle = "Auto-Shuffle"
+    case warpDrive = "Warp Drive"
+    case dvdBounce = "DVD Bounce"
+    case firefly = "Fireflies"
+    case neonRain = "Neon Rain"
+    case radarSweep = "Radar Sweep"
+    case nightBreath = "Night Breath"
+}
+
+private final class VUMeterBallistics: ObservableObject {
+    var leftNeedle: Double = 0
+    var rightNeedle: Double = 0
+    var peakHoldUntil: TimeInterval = 0
+    private var lastTick: TimeInterval = 0
+
+    func step(now: TimeInterval, targetL: Float, targetR: Float, clip: Bool) {
+        let dt = lastTick == 0 ? 0.033 : min(0.08, max(0.005, now - lastTick))
+        lastTick = now
+
+        let tL = Double(min(1.0, max(0.0, targetL)))
+        let tR = Double(min(1.0, max(0.0, targetR)))
+        let attackRate = min(1.0, dt * 18.0)
+        let releaseRate = min(1.0, dt * 5.5)
+
+        leftNeedle += (tL - leftNeedle) * (tL > leftNeedle ? attackRate : releaseRate)
+        rightNeedle += (tR - rightNeedle) * (tR > rightNeedle ? attackRate : releaseRate)
+
+        if clip || tL > 0.88 || tR > 0.88 {
+            peakHoldUntil = now + 0.65
+        }
+    }
 }
 
 struct NeonVisualizerCanvas: View {
@@ -56,13 +97,21 @@ struct NeonVisualizerCanvas: View {
     var onResetClip: (() -> Void)? = nil
     var onCycleRTAUnit: (() -> Void)? = nil
     let peakLevel: Float
+    var leftLevel: Float = 0
+    var rightLevel: Float = 0
+    var crtEnabled: Bool = false
     let accentColor: Color
 
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
+    @StateObject private var vuBallistics = VUMeterBallistics()
 
     private var resolvedAccent: Color {
         themeManager.accent(for: accentColor)
+    }
+
+    private func themedColor(_ defaultColor: Color) -> Color {
+        themeManager.currentTheme == .neon ? defaultColor : themeManager.accent(for: defaultColor)
     }
 
     var body: some View {
@@ -90,6 +139,21 @@ struct NeonVisualizerCanvas: View {
                         drawSonar(context: &context, size: size, time: t)
                     case .cyberParticles:
                         drawCyberParticles(context: &context, size: size, time: t)
+                    case .ferrofluid:
+                        drawFerrofluid(context: &context, size: size, time: t)
+                    case .laserShow:
+                        drawLaserShow(context: &context, size: size, time: t)
+                    case .synthHorizon:
+                        drawSynthHorizon(context: &context, size: size, time: t)
+                    case .vintageVU:
+                        let effL = leftLevel > 0.005 ? leftLevel : peakLevel
+                        let effR = rightLevel > 0.005 ? rightLevel : peakLevel
+                        vuBallistics.step(now: t, targetL: effL, targetR: effR, clip: clipDetected)
+                        drawVintageVU(context: &context, size: size, time: t)
+                    }
+
+                    if crtEnabled && style != .rtaMeter {
+                        drawCRTPostEffect(context: &context, size: size, time: t)
                     }
                 }
             }
@@ -124,7 +188,8 @@ struct NeonVisualizerCanvas: View {
             let halfH = max(1.5, energy * (size.height * 0.46))
 
             let rect = CGRect(x: x, y: midY - halfH, width: barWidth, height: halfH * 2)
-            let color = Color(hue: 0.48 + norm * 0.36, saturation: 0.92, brightness: 1.0)
+            let baseColor = Color(hue: 0.48 + norm * 0.36, saturation: 0.92, brightness: 1.0)
+            let color = themedColor(baseColor)
             let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
             context.fill(path, with: .color(color.opacity(0.94)))
         }
@@ -137,9 +202,9 @@ struct NeonVisualizerCanvas: View {
         let midY = size.height / 2
 
         let layers: [(freq: Double, phase: Double, energy: Float, color: Color, width: CGFloat)] = [
-            (0.032, time * 2.8, max(0.14, bass * 1.25), .cyan, 2.0),
-            (0.048, -time * 3.2 + 1.4, max(0.12, mids * 1.2), .purple, 1.8),
-            (0.024, time * 2.2 + 2.8, max(0.10, highs * 1.3), .pink, 1.4)
+            (0.032, time * 2.8, max(0.14, bass * 1.25), themedColor(.cyan), 2.0),
+            (0.048, -time * 3.2 + 1.4, max(0.12, mids * 1.2), themedColor(.purple), 1.8),
+            (0.024, time * 2.2 + 2.8, max(0.10, highs * 1.3), themedColor(.pink), 1.4)
         ]
 
         for layer in layers {
@@ -174,7 +239,7 @@ struct NeonVisualizerCanvas: View {
             let bandVal = bands[i % max(1, bands.count)]
             let y = CGFloat((sin(seed * 7.3 + time * 0.9) * 0.5 + 0.5)) * (size.height - 6) + 3
             let radius = CGFloat(1.3 + Double(bandVal) * 1.8)
-            let color: Color = i % 3 == 0 ? .cyan : (i % 3 == 1 ? .purple : .mint)
+            let color: Color = themedColor(i % 3 == 0 ? .cyan : (i % 3 == 1 ? .purple : .mint))
 
             let tailRect = CGRect(x: x - radius * 3.5, y: y - radius / 2, width: radius * 3.5, height: radius)
             context.fill(Path(roundedRect: tailRect, cornerRadius: radius / 2), with: .color(color.opacity(0.35)))
@@ -385,7 +450,7 @@ struct NeonVisualizerCanvas: View {
                     width: cellW,
                     height: cellH
                 )
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.0), with: .color(Color.green.opacity(alpha)))
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.0), with: .color(themedColor(.green).opacity(alpha)))
             }
         }
     }
@@ -415,8 +480,8 @@ struct NeonVisualizerCanvas: View {
         var fillPath = topPath
         fillPath.addPath(bottomPath)
         context.fill(fillPath, with: .color(resolvedAccent.opacity(0.22)))
-        context.stroke(topPath, with: .color(.cyan.opacity(0.95)), lineWidth: 1.8)
-        context.stroke(bottomPath, with: .color(.pink.opacity(0.95)), lineWidth: 1.8)
+        context.stroke(topPath, with: .color(themedColor(.cyan).opacity(0.95)), lineWidth: 1.8)
+        context.stroke(bottomPath, with: .color(themedColor(.pink).opacity(0.95)), lineWidth: 1.8)
     }
 
     private func drawFire(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
@@ -452,11 +517,284 @@ struct NeonVisualizerCanvas: View {
             let y = (size.height - barH) / 2
             let rectL = CGRect(x: midX - offset - 2, y: y, width: 3, height: barH)
             let rectR = CGRect(x: midX + offset - 1, y: y, width: 3, height: barH)
-            context.fill(Path(roundedRect: rectL, cornerRadius: 1.5), with: .color(Color.mint.opacity(alpha)))
-            context.fill(Path(roundedRect: rectR, cornerRadius: 1.5), with: .color(Color.mint.opacity(alpha)))
+            let sonarCol = themedColor(.mint)
+            context.fill(Path(roundedRect: rectL, cornerRadius: 1.5), with: .color(sonarCol.opacity(alpha)))
+            context.fill(Path(roundedRect: rectR, cornerRadius: 1.5), with: .color(sonarCol.opacity(alpha)))
         }
         let coreR = CGFloat(3.0 + Double(peakLevel) * 3.0)
-        context.fill(Path(ellipseIn: CGRect(x: midX - coreR, y: midY - coreR, width: coreR * 2, height: coreR * 2)), with: .color(.mint))
+        context.fill(Path(ellipseIn: CGRect(x: midX - coreR, y: midY - coreR, width: coreR * 2, height: coreR * 2)), with: .color(themedColor(.mint)))
+    }
+
+    private func drawFerrofluid(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let spikeCount = max(18, min(32, bands.count))
+        let stepX = size.width / CGFloat(spikeCount)
+        let bass = bands.prefix(6).reduce(0, +) / 6.0
+
+        var ferroPath = Path()
+        ferroPath.move(to: CGPoint(x: 0, y: size.height))
+
+        for i in 0..<spikeCount {
+            let xLeft = CGFloat(i) * stepX
+            let xMid = xLeft + stepX * 0.5
+            let xRight = xLeft + stepX
+            let bandVal = i < bands.count ? Double(bands[i]) : 0
+            let idle = 0.14 + 0.08 * sin(time * 3.2 + Double(i) * 0.7)
+            let energy = peakLevel > 0.015 ? max(0.08, bandVal * 1.15) : idle
+            let spikeH = max(3.0, CGFloat(energy) * (size.height - 2.5))
+            let tipY = max(2.0, size.height - spikeH)
+            let valleyY = size.height - max(1.5, CGFloat(bass) * 3.5)
+
+            ferroPath.addQuadCurve(
+                to: CGPoint(x: xMid, y: tipY),
+                control: CGPoint(x: xLeft + stepX * 0.25, y: valleyY)
+            )
+            ferroPath.addQuadCurve(
+                to: CGPoint(x: xRight, y: valleyY),
+                control: CGPoint(x: xLeft + stepX * 0.75, y: valleyY)
+            )
+        }
+        ferroPath.addLine(to: CGPoint(x: size.width, y: size.height))
+        ferroPath.closeSubpath()
+
+        let grad = Gradient(colors: [
+            themedColor(.white).opacity(0.95),
+            resolvedAccent.opacity(0.85),
+            Color(white: 0.08)
+        ])
+        context.fill(ferroPath, with: .linearGradient(grad, startPoint: CGPoint(x: 0, y: 2), endPoint: CGPoint(x: 0, y: size.height)))
+        context.stroke(ferroPath, with: .color(resolvedAccent.opacity(0.9)), lineWidth: 1.1)
+    }
+
+    private func drawLaserShow(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
+        let mids = Double(bands.dropFirst(8).prefix(10).reduce(0, +) / 10.0)
+        let highs = Double(bands.suffix(8).reduce(0, +) / 8.0)
+        let beams: [(originX: CGFloat, freq: Double, energy: Double, color: Color)] = [
+            (0, 1.9, max(0.2, bass), themedColor(.cyan)),
+            (size.width, -2.3, max(0.2, mids), themedColor(.pink)),
+            (size.width * 0.25, 3.1, max(0.18, highs), themedColor(.mint)),
+            (size.width * 0.75, -2.7, max(0.18, Double(peakLevel)), themedColor(.purple))
+        ]
+
+        for (idx, b) in beams.enumerated() {
+            let sweep = sin(time * b.freq + Double(idx) * 1.1)
+            let targetX = size.width * CGFloat(0.5 + 0.48 * sweep)
+            let originY: CGFloat = idx % 2 == 0 ? size.height : 0
+            let targetY: CGFloat = idx % 2 == 0 ? 0 : size.height
+            var path = Path()
+            path.move(to: CGPoint(x: b.originX, y: originY))
+            path.addLine(to: CGPoint(x: targetX, y: targetY))
+            let alpha = min(1.0, 0.38 + b.energy * 0.75)
+            context.stroke(path, with: .color(b.color.opacity(alpha * 0.35)), lineWidth: 4.5)
+            context.stroke(path, with: .color(b.color.opacity(alpha)), lineWidth: 1.4)
+        }
+    }
+
+    private func drawSynthHorizon(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let horizonY = size.height * 0.56
+        let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
+        let sunR = min(size.height * 0.46, 10.0 + CGFloat(bass) * 4.5)
+        let sunCenter = CGPoint(x: size.width * 0.5, y: horizonY - sunR * 0.25)
+        let sunRect = CGRect(x: sunCenter.x - sunR, y: sunCenter.y - sunR, width: sunR * 2, height: sunR * 2)
+        let sunGrad = Gradient(colors: [themedColor(.yellow), themedColor(.pink)])
+        context.fill(Path(ellipseIn: sunRect), with: .linearGradient(sunGrad, startPoint: CGPoint(x: 0, y: sunRect.minY), endPoint: CGPoint(x: 0, y: sunRect.maxY)))
+
+        // Horizontal sun scan cutouts
+        for s in 0..<3 {
+            let cutY = horizonY - CGFloat(s + 1) * 2.6
+            context.fill(Path(CGRect(x: sunCenter.x - sunR, y: cutY, width: sunR * 2, height: 0.9)), with: .color(.black))
+        }
+
+        // Skyline silhouette driven by bands
+        let cols = 28
+        let colW = size.width / CGFloat(cols)
+        for i in 0..<cols {
+            let bVal = i < bands.count ? Double(bands[i]) : 0
+            let h = max(2.0, CGFloat(0.15 + bVal * 0.85) * (horizonY - 2))
+            let rect = CGRect(x: CGFloat(i) * colW, y: horizonY - h, width: colW - 0.5, height: h)
+            context.fill(Path(rect), with: .color(themedColor(.purple).opacity(0.45)))
+        }
+
+        // Perspective grid below horizon
+        let gridCol = themedColor(.cyan)
+        var grid = Path()
+        grid.move(to: CGPoint(x: 0, y: horizonY))
+        grid.addLine(to: CGPoint(x: size.width, y: horizonY))
+        let vLines = 12
+        for i in 0...vLines {
+            let t = CGFloat(i) / CGFloat(vLines) - 0.5
+            let topX = size.width * 0.5 + t * size.width * 0.35
+            let botX = size.width * 0.5 + t * size.width * 1.45
+            grid.move(to: CGPoint(x: topX, y: horizonY))
+            grid.addLine(to: CGPoint(x: botX, y: size.height))
+        }
+        let scroll = (time * 1.4).truncatingRemainder(dividingBy: 1.0)
+        for r in 0..<3 {
+            let frac = pow((Double(r) + scroll) / 3.0, 1.5)
+            let y = horizonY + CGFloat(frac) * (size.height - horizonY)
+            grid.move(to: CGPoint(x: 0, y: y))
+            grid.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        context.stroke(grid, with: .color(gridCol.opacity(0.65)), lineWidth: 0.9)
+    }
+
+    private func drawVintageVU(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let gap: CGFloat = 6
+        let meterW = max(40, (size.width - gap) / 2)
+        let meterH = size.height - 2
+        let amber = themedColor(Color(red: 1.0, green: 0.72, blue: 0.24))
+        let peakLit = time < vuBallistics.peakHoldUntil
+
+        let channels: [(label: String, value: Double, x: CGFloat)] = [
+            ("L", vuBallistics.leftNeedle, 0),
+            ("R", vuBallistics.rightNeedle, meterW + gap)
+        ]
+
+        for ch in channels {
+            let rect = CGRect(x: ch.x, y: 1, width: meterW, height: meterH)
+            let bgPath = Path(roundedRect: rect, cornerRadius: 4)
+            context.fill(bgPath, with: .color(amber.opacity(0.14)))
+            context.stroke(bgPath, with: .color(amber.opacity(0.55)), lineWidth: 1.0)
+
+            let pivot = CGPoint(x: rect.midX, y: rect.maxY + 4)
+            let radius = meterH + 1.5
+            let startDeg = -132.0
+            let endDeg = -48.0
+
+            // Scale arc
+            var arc = Path()
+            arc.addArc(center: pivot, radius: radius - 2, startAngle: .degrees(startDeg), endAngle: .degrees(endDeg), clockwise: false)
+            context.stroke(arc, with: .color(amber.opacity(0.45)), lineWidth: 1.0)
+
+            // Red zone arc (+0..+3 dB)
+            var redArc = Path()
+            redArc.addArc(center: pivot, radius: radius - 2, startAngle: .degrees(-68), endAngle: .degrees(endDeg), clockwise: false)
+            context.stroke(redArc, with: .color(.red.opacity(0.85)), lineWidth: 1.4)
+
+            // Needle
+            let clamped = min(1.0, max(0.0, ch.value))
+            let deg = startDeg + clamped * (endDeg - startDeg)
+            let rad = deg * .pi / 180.0
+            let tip = CGPoint(x: pivot.x + CGFloat(cos(rad)) * radius, y: pivot.y + CGFloat(sin(rad)) * radius)
+            var needle = Path()
+            needle.move(to: CGPoint(x: pivot.x, y: rect.maxY))
+            needle.addLine(to: tip)
+            context.stroke(needle, with: .color(clamped > 0.8 ? .red : .white), lineWidth: 1.4)
+
+            // Channel label
+            let lbl = Text(ch.label)
+                .font(fontManager.font(size: 7.5, bold: true))
+                .foregroundColor(amber)
+            context.draw(lbl, at: CGPoint(x: rect.minX + 8, y: rect.midY), anchor: .center)
+
+            // PEAK LED
+            let ledRect = CGRect(x: rect.maxX - 11, y: rect.minY + 4, width: 5, height: 5)
+            context.fill(Path(ellipseIn: ledRect), with: .color(peakLit ? .red : .red.opacity(0.18)))
+        }
+    }
+
+    private func drawCRTPostEffect(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        // Horizontal CRT scanlines
+        var y: CGFloat = 1
+        while y < size.height {
+            context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 0.7)), with: .color(.black.opacity(0.38)))
+            y += 2.5
+        }
+        // Subtle bass-driven glitch bar
+        let bass = bands.prefix(6).reduce(0, +) / 6.0
+        if bass > 0.52 {
+            let glitchY = CGFloat((sin(time * 37.0) * 0.5 + 0.5)) * (size.height - 3)
+            let glitchRect = CGRect(x: 0, y: glitchY, width: size.width, height: 1.8)
+            context.fill(Path(glitchRect), with: .color(.white.opacity(0.22)))
+        }
+    }
+}
+
+private final class DVDSaverState: ObservableObject {
+    var x: CGFloat = 120
+    var y: CGFloat = 14
+    var vx: CGFloat = 58
+    var vy: CGFloat = 16
+    var colorIndex: Int = 0
+    var cornerFlashTime: TimeInterval = 0
+    private var lastTick: TimeInterval = 0
+
+    func step(now: TimeInterval, size: CGSize, boxW: CGFloat, boxH: CGFloat) {
+        let dt = lastTick == 0 ? 0.033 : min(0.08, max(0.005, now - lastTick))
+        lastTick = now
+        x += vx * CGFloat(dt)
+        y += vy * CGFloat(dt)
+
+        var hitX = false
+        var hitY = false
+        let halfW = boxW / 2
+        let halfH = boxH / 2
+        if x <= halfW {
+            x = halfW; vx = abs(vx); hitX = true
+        } else if x >= size.width - halfW {
+            x = max(halfW, size.width - halfW); vx = -abs(vx); hitX = true
+        }
+        if y <= halfH {
+            y = halfH; vy = abs(vy); hitY = true
+        } else if y >= size.height - halfH {
+            y = max(halfH, size.height - halfH); vy = -abs(vy); hitY = true
+        }
+
+        if hitX || hitY {
+            colorIndex = (colorIndex + 1) % 6
+            if hitX && hitY {
+                cornerFlashTime = now
+            }
+        }
+    }
+}
+
+private final class FireflySaverState: ObservableObject {
+    struct Bug {
+        var x: CGFloat
+        var y: CGFloat
+        var vx: CGFloat
+        var vy: CGFloat
+        var phase: Double
+    }
+    var bugs: [Bug] = []
+    private var lastTick: TimeInterval = 0
+
+    func step(now: TimeInterval, size: CGSize, touchX: CGFloat?) {
+        if bugs.isEmpty && size.width > 20 {
+            bugs = (0..<18).map { i in
+                Bug(
+                    x: CGFloat.random(in: 8...(size.width - 8)),
+                    y: CGFloat.random(in: 4...(size.height - 4)),
+                    vx: CGFloat.random(in: -14...14),
+                    vy: CGFloat.random(in: -6...6),
+                    phase: Double(i) * 0.9
+                )
+            }
+        }
+        let dt = lastTick == 0 ? 0.033 : min(0.08, max(0.005, now - lastTick))
+        lastTick = now
+
+        for i in bugs.indices {
+            if let tx = touchX {
+                let dx = bugs[i].x - tx
+                if abs(dx) < 55 {
+                    let push: CGFloat = (dx >= 0 ? 1 : -1) * (55 - abs(dx)) * 3.5
+                    bugs[i].vx += push * CGFloat(dt)
+                }
+            }
+            bugs[i].vx += CGFloat(sin(now * 1.9 + bugs[i].phase)) * 8.0 * CGFloat(dt)
+            bugs[i].vy += CGFloat(cos(now * 2.3 + bugs[i].phase)) * 5.0 * CGFloat(dt)
+            bugs[i].vx = min(85, max(-85, bugs[i].vx * 0.985))
+            bugs[i].vy = min(22, max(-22, bugs[i].vy * 0.985))
+            bugs[i].x += bugs[i].vx * CGFloat(dt)
+            bugs[i].y += bugs[i].vy * CGFloat(dt)
+
+            if bugs[i].x < 4 { bugs[i].x = 4; bugs[i].vx = abs(bugs[i].vx) }
+            if bugs[i].x > size.width - 4 { bugs[i].x = size.width - 4; bugs[i].vx = -abs(bugs[i].vx) }
+            if bugs[i].y < 3 { bugs[i].y = 3; bugs[i].vy = abs(bugs[i].vy) }
+            if bugs[i].y > size.height - 3 { bugs[i].y = size.height - 3; bugs[i].vy = -abs(bugs[i].vy) }
+        }
     }
 }
 
@@ -470,7 +808,17 @@ struct ScreensaverEffectsCanvas: View {
     var momentaryLUFS: Float = -90
     var clipDetected: Bool = false
     let peakLevel: Float
+    var leftLevel: Float = 0
+    var rightLevel: Float = 0
+    var timeString: String = ""
+    var weatherIcon: String = ""
+    var tempText: String = ""
+    var touchNormalizedX: CGFloat? = nil
     let accentColor: Color
+    @ObservedObject private var fontManager = PulseFontManager.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
+    @StateObject private var dvdState = DVDSaverState()
+    @StateObject private var fireflyState = FireflySaverState()
     @AppStorage("pulsebar.rta.unit") private var unitRaw: Int = RTAUnit.dbfs.rawValue
     @AppStorage("pulsebar.rta.scaleId") private var scaleId: String = ""
     @AppStorage("pulsebar.rta.clipDb") private var clipOffsetDb: Double = -6.0
@@ -484,14 +832,28 @@ struct ScreensaverEffectsCanvas: View {
         rtaUnit.resolveScale(id: scaleId)
     }
 
+    private func themedColor(_ defaultColor: Color) -> Color {
+        themeManager.currentTheme == .neon ? defaultColor : themeManager.accent(for: defaultColor)
+    }
+
+    private var resolvedEffect: ScreensaverEffect {
+        guard effect == .autoShuffle else { return effect }
+        let pool: [ScreensaverEffect] = [
+            .plasmaWave, .neonSpectrum, .matrixCode, .warpDrive, .aurora,
+            .dnaHelix, .firefly, .neonRain, .radarSweep, .dvdBounce, .kittScanner, .pulseECG
+        ]
+        let slot = Int(Date.timeIntervalSinceReferenceDate / 60.0) % pool.count
+        return pool[slot]
+    }
+
     var body: some View {
-        switch effect {
+        switch resolvedEffect {
         case .plasmaWave:
-            NeonVisualizerCanvas(style: .plasmaWave, bands: bands, peakLevel: peakLevel, accentColor: accentColor)
+            NeonVisualizerCanvas(style: .plasmaWave, bands: bands, peakLevel: peakLevel, leftLevel: leftLevel, rightLevel: rightLevel, accentColor: accentColor)
         case .neonSpectrum:
-            NeonVisualizerCanvas(style: .mirrorSpectrum, bands: bands, peakLevel: peakLevel, accentColor: accentColor)
+            NeonVisualizerCanvas(style: .mirrorSpectrum, bands: bands, peakLevel: peakLevel, leftLevel: leftLevel, rightLevel: rightLevel, accentColor: accentColor)
         case .cyberRain:
-            NeonVisualizerCanvas(style: .cyberParticles, bands: bands, peakLevel: peakLevel, accentColor: accentColor)
+            NeonVisualizerCanvas(style: .cyberParticles, bands: bands, peakLevel: peakLevel, leftLevel: leftLevel, rightLevel: rightLevel, accentColor: accentColor)
         case .rta:
             NeonVisualizerCanvas(
                 style: .rtaMeter,
@@ -543,6 +905,66 @@ struct ScreensaverEffectsCanvas: View {
             NeonVisualizerCanvas(style: .sonarPulse, bands: bands, peakLevel: peakLevel, accentColor: accentColor)
         case .pixelMatrix:
             NeonVisualizerCanvas(style: .pixelMatrix, bands: bands, peakLevel: peakLevel, accentColor: accentColor)
+        case .alwaysOnClock:
+            TimelineView(.animation(minimumInterval: 1.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawAlwaysOnClock(context: &context, size: size, time: t)
+                }
+            }
+        case .matrixCode:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawMatrixCode(context: &context, size: size, time: t)
+                }
+            }
+        case .autoShuffle:
+            EmptyView()
+        case .warpDrive:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawWarpDrive(context: &context, size: size, time: t)
+                }
+            }
+        case .dvdBounce:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawDVDBounce(context: &context, size: size, time: t)
+                }
+            }
+        case .firefly:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    let tx = touchNormalizedX.map { $0 * size.width }
+                    fireflyState.step(now: t, size: size, touchX: tx)
+                    drawFireflies(context: &context, size: size, time: t)
+                }
+            }
+        case .neonRain:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawNeonRain(context: &context, size: size, time: t)
+                }
+            }
+        case .radarSweep:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawRadarSweep(context: &context, size: size, time: t)
+                }
+            }
+        case .nightBreath:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawNightBreath(context: &context, size: size, time: t)
+                }
+            }
         }
     }
 
@@ -601,14 +1023,14 @@ struct ScreensaverEffectsCanvas: View {
                 var seg = Path()
                 seg.move(to: CGPoint(x: x, y: ecgY(x)))
                 seg.addLine(to: CGPoint(x: xNext, y: ecgY(xNext)))
-                context.stroke(seg, with: .color(.cyan.opacity(alpha)), lineWidth: alpha > 0.7 ? 2.2 : 1.4)
+                context.stroke(seg, with: .color(themedColor(.cyan).opacity(alpha)), lineWidth: alpha > 0.7 ? 2.2 : 1.4)
             }
             x = xNext
         }
 
         let headY = ecgY(headX)
         let glowRect = CGRect(x: headX - 5, y: Double(headY) - 5, width: 10, height: 10)
-        context.fill(Path(ellipseIn: glowRect), with: .color(.cyan.opacity(0.35)))
+        context.fill(Path(ellipseIn: glowRect), with: .color(themedColor(.cyan).opacity(0.35)))
         let dotRect = CGRect(x: headX - 2.5, y: Double(headY) - 2.5, width: 5, height: 5)
         context.fill(Path(ellipseIn: dotRect), with: .color(.white))
     }
@@ -651,10 +1073,159 @@ struct ScreensaverEffectsCanvas: View {
             let r1 = CGFloat(1.6 + depth1 * 1.6)
             let r2 = CGFloat(1.6 + depth2 * 1.6)
             context.fill(Path(ellipseIn: CGRect(x: x - r1, y: y1 - r1, width: r1 * 2, height: r1 * 2)),
-                         with: .color(Color.cyan.opacity(0.35 + depth1 * 0.65)))
+                         with: .color(themedColor(.cyan).opacity(0.35 + depth1 * 0.65)))
             context.fill(Path(ellipseIn: CGRect(x: x - r2, y: y2 - r2, width: r2 * 2, height: r2 * 2)),
-                         with: .color(Color.pink.opacity(0.35 + depth2 * 0.65)))
+                         with: .color(themedColor(.pink).opacity(0.35 + depth2 * 0.65)))
         }
+    }
+
+    private func drawAlwaysOnClock(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let shiftX = CGFloat(sin(time * 0.08) * 6.0)
+        let shiftY = CGFloat(cos(time * 0.05) * 2.0)
+        let center = CGPoint(x: size.width / 2 + shiftX, y: size.height / 2 + shiftY)
+        let timeStr = timeString.isEmpty ? "--:--:--" : timeString
+        let display = weatherIcon.isEmpty && tempText.isEmpty
+            ? timeStr
+            : "\(weatherIcon) \(tempText)   \(timeStr)"
+        let txt = Text(display)
+            .font(fontManager.font(size: 14, bold: true))
+            .monospacedDigit()
+            .foregroundColor(themeManager.accent(for: accentColor))
+        context.draw(txt, at: center, anchor: .center)
+    }
+
+    private func drawMatrixCode(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let glyphs = ["0", "1", "ｱ", "ｶ", "ｻ", "ﾀ", "ﾅ", "ﾊ", "A", "F", "9", "7"]
+        let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
+        let cols = 38
+        let colW = size.width / CGFloat(cols)
+        let colColor = themedColor(.green)
+        let speedBoost = 1.0 + bass * 1.4
+        for i in 0..<cols {
+            let speed = (14.0 + Double(i % 5) * 4.5) * speedBoost
+            let headY = CGFloat((time * speed + Double(i) * 7.3).truncatingRemainder(dividingBy: Double(size.height + 16))) - 8
+            let x = CGFloat(i) * colW + colW * 0.5
+            for k in 0..<3 {
+                let y = headY - CGFloat(k) * 7.5
+                if y < -4 || y > size.height + 4 { continue }
+                let gIdx = (i + k + Int(time * 6)) % glyphs.count
+                let alpha = k == 0 ? 0.95 : (k == 1 ? 0.55 : 0.25)
+                let txt = Text(glyphs[gIdx])
+                    .font(fontManager.font(size: 7.5, bold: k == 0))
+                    .foregroundColor(k == 0 ? .white.opacity(alpha) : colColor.opacity(alpha))
+                context.draw(txt, at: CGPoint(x: x, y: y), anchor: .center)
+            }
+        }
+    }
+
+    private func drawWarpDrive(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let midX = size.width / 2
+        let midY = size.height / 2
+        let starColor = themedColor(.cyan)
+        let speed = 0.85 + Double(peakLevel) * 1.65
+        let count = 42
+        for i in 0..<count {
+            let seed = Double(i) * 2.39996
+            let angle = seed * 3.7
+            let phase = (time * speed + Double(i) / Double(count)).truncatingRemainder(dividingBy: 1.0)
+            let dist = CGFloat(phase * phase) * (size.width * 0.52)
+            let prevDist = max(0, dist - CGFloat(phase) * 14.0)
+            let dx = CGFloat(cos(angle))
+            let dy = CGFloat(sin(angle)) * 0.28
+            let p1 = CGPoint(x: midX + dx * prevDist, y: midY + dy * prevDist)
+            let p2 = CGPoint(x: midX + dx * dist, y: midY + dy * dist)
+            var streak = Path()
+            streak.move(to: p1)
+            streak.addLine(to: p2)
+            context.stroke(streak, with: .color(starColor.opacity(0.25 + phase * 0.75)), lineWidth: 1.0 + CGFloat(phase) * 0.9)
+        }
+    }
+
+    private func drawDVDBounce(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let boxW: CGFloat = 58
+        let boxH: CGFloat = 14
+        dvdState.step(now: time, size: size, boxW: boxW, boxH: boxH)
+        let palette: [Color] = [.cyan, .pink, .mint, .yellow, .orange, .purple]
+        let baseCol = themedColor(palette[dvdState.colorIndex % palette.count])
+        let isCornerFlash = (time - dvdState.cornerFlashTime) < 0.35
+        let rect = CGRect(x: dvdState.x - boxW / 2, y: dvdState.y - boxH / 2, width: boxW, height: boxH)
+        let path = Path(roundedRect: rect, cornerRadius: 4)
+        context.fill(path, with: .color(isCornerFlash ? .white : baseCol.opacity(0.24)))
+        context.stroke(path, with: .color(isCornerFlash ? .white : baseCol), lineWidth: 1.2)
+        let lbl = Text("PulseBar")
+            .font(fontManager.font(size: 8.5, bold: true))
+            .foregroundColor(isCornerFlash ? .black : baseCol)
+        context.draw(lbl, at: CGPoint(x: dvdState.x, y: dvdState.y), anchor: .center)
+    }
+
+    private func drawFireflies(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let warm = themedColor(Color(red: 1.0, green: 0.85, blue: 0.32))
+        for b in fireflyState.bugs {
+            let pulse = 0.35 + 0.65 * (sin(time * 3.4 + b.phase) * 0.5 + 0.5)
+            let glowR: CGFloat = 4.5
+            context.fill(
+                Path(ellipseIn: CGRect(x: b.x - glowR, y: b.y - glowR, width: glowR * 2, height: glowR * 2)),
+                with: .color(warm.opacity(pulse * 0.28))
+            )
+            let coreR: CGFloat = 1.6
+            context.fill(
+                Path(ellipseIn: CGRect(x: b.x - coreR, y: b.y - coreR, width: coreR * 2, height: coreR * 2)),
+                with: .color(.white.opacity(pulse))
+            )
+        }
+    }
+
+    private func drawNeonRain(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let dropColor = themedColor(.cyan)
+        let count = 32
+        for i in 0..<count {
+            let seed = Double(i) * 1.91
+            let speed = 38.0 + Double(i % 4) * 10.0
+            let cycle = (time * speed + seed * 17.0).truncatingRemainder(dividingBy: Double(size.height + 14))
+            let x = (CGFloat(i) + 0.5) / CGFloat(count) * size.width - CGFloat(cycle) * 0.22
+            let y = CGFloat(cycle)
+            if y < size.height - 2 {
+                var drop = Path()
+                drop.move(to: CGPoint(x: x, y: y))
+                drop.addLine(to: CGPoint(x: x - 2.0, y: y + 5.5))
+                context.stroke(drop, with: .color(dropColor.opacity(0.72)), lineWidth: 1.1)
+            } else {
+                let rippleAge = (cycle - Double(size.height - 2)) / 16.0
+                let r = CGFloat(max(0.1, rippleAge)) * 10.0
+                let rippleRect = CGRect(x: x - r, y: size.height - 3.5, width: r * 2, height: 3.0)
+                context.stroke(Path(ellipseIn: rippleRect), with: .color(dropColor.opacity(max(0, 1.0 - rippleAge))), lineWidth: 0.9)
+            }
+        }
+    }
+
+    private func drawRadarSweep(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let radarCol = themedColor(.green)
+        let beamX = CGFloat((time * 0.28).truncatingRemainder(dividingBy: 1.0)) * size.width
+        let beamRect = CGRect(x: beamX - 18, y: 0, width: 20, height: size.height)
+        let grad = Gradient(colors: [.clear, radarCol.opacity(0.45), radarCol.opacity(0.9)])
+        context.fill(Path(beamRect), with: .linearGradient(grad, startPoint: CGPoint(x: beamRect.minX, y: 0), endPoint: CGPoint(x: beamRect.maxX, y: 0)))
+
+        // Blips that light up when beam passes
+        for i in 0..<7 {
+            let bx = CGFloat((Double(i) * 0.13 + 0.08).truncatingRemainder(dividingBy: 0.92)) * size.width
+            let by = CGFloat(5 + (i * 7) % max(8, Int(size.height - 10)))
+            let dist = (beamX - bx + size.width).truncatingRemainder(dividingBy: size.width)
+            let fade = max(0.08, 1.0 - Double(dist / (size.width * 0.55)))
+            let r: CGFloat = 2.2
+            context.fill(Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)), with: .color(radarCol.opacity(fade)))
+        }
+    }
+
+    private func drawNightBreath(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let breath = (sin(time * 0.9) * 0.5 + 0.5)
+        let col = themedColor(accentColor)
+        let span = size.width * CGFloat(0.28 + 0.52 * breath)
+        let x = (size.width - span) / 2
+        let y = size.height / 2 - 1.0
+        context.fill(
+            Path(roundedRect: CGRect(x: x, y: y, width: span, height: 2.0), cornerRadius: 1.0),
+            with: .color(col.opacity(0.22 + 0.55 * breath))
+        )
     }
 }
 
@@ -664,6 +1235,7 @@ struct VisualizerModuleView: View {
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
     @AppStorage("pulsebar.visualizer.style") private var styleRaw: Int = VisualizerStyle.mirrorSpectrum.rawValue
+    @AppStorage("pulsebar.visualizer.crt") private var crtEnabled: Bool = false
     @AppStorage("pulsebar.rta.unit") private var unitRaw: Int = RTAUnit.dbfs.rawValue
     @AppStorage("pulsebar.rta.scaleId") private var scaleId: String = ""
     @AppStorage("pulsebar.rta.clipDb") private var clipOffsetDb: Double = -6.0
@@ -686,7 +1258,7 @@ struct VisualizerModuleView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button(action: cycleStyle) {
                 Text(style.title)
                     .font(fontManager.font(size: 9, bold: true))
@@ -697,6 +1269,22 @@ struct VisualizerModuleView: View {
                     .cornerRadius(5)
             }
             .buttonStyle(.plain)
+
+            if style != .rtaMeter {
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    crtEnabled.toggle()
+                }) {
+                    Text("CRT")
+                        .font(fontManager.font(size: 8, bold: true))
+                        .foregroundColor(crtEnabled ? .black : .white.opacity(0.7))
+                        .padding(.horizontal, 5)
+                        .frame(height: 22)
+                        .background(crtEnabled ? themeManager.accent(for: .cyan) : Color.white.opacity(0.12))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+            }
 
             NeonVisualizerCanvas(
                 style: style,
@@ -719,6 +1307,9 @@ struct VisualizerModuleView: View {
                     cycleRTAUnit()
                 },
                 peakLevel: spectrum.peakLevel,
+                leftLevel: spectrum.leftLevel,
+                rightLevel: spectrum.rightLevel,
+                crtEnabled: crtEnabled,
                 accentColor: resolvedAccent
             )
             .frame(maxWidth: .infinity, maxHeight: 26)
@@ -775,54 +1366,96 @@ struct OLEDScreensaverView: View {
     let accentColor: Color
     var onWake: () -> Void
 
+    @State private var touchNormalizedX: CGFloat? = nil
+
     private var resolvedAccent: Color {
         themeManager.accent(for: accentColor)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            ScreensaverEffectsCanvas(
-                effect: effect,
-                bands: spectrum.bands,
-                rtaBandDb: spectrum.rtaBandDb,
-                rtaPeakHoldDb: spectrum.rtaPeakHoldDb,
-                meterPeakDbFS: spectrum.meterPeakDbFS,
-                meterRmsDbFS: spectrum.meterRmsDbFS,
-                momentaryLUFS: spectrum.momentaryLUFS,
-                clipDetected: spectrum.clipDetected,
-                peakLevel: spectrum.peakLevel,
-                accentColor: resolvedAccent
-            )
+        HStack(spacing: 10) {
+            GeometryReader { geo in
+                ScreensaverEffectsCanvas(
+                    effect: effect,
+                    bands: spectrum.bands,
+                    rtaBandDb: spectrum.rtaBandDb,
+                    rtaPeakHoldDb: spectrum.rtaPeakHoldDb,
+                    meterPeakDbFS: spectrum.meterPeakDbFS,
+                    meterRmsDbFS: spectrum.meterRmsDbFS,
+                    momentaryLUFS: spectrum.momentaryLUFS,
+                    clipDetected: spectrum.clipDetected,
+                    peakLevel: spectrum.peakLevel,
+                    leftLevel: spectrum.leftLevel,
+                    rightLevel: spectrum.rightLevel,
+                    timeString: timeString,
+                    weatherIcon: weatherIcon,
+                    tempText: tempText,
+                    touchNormalizedX: touchNormalizedX,
+                    accentColor: resolvedAccent
+                )
+                .frame(maxWidth: .infinity, maxHeight: 28)
+                .contentShape(Rectangle())
+                .overlay(
+                    TouchBarTouchOverlay(
+                        onTouchDown: { x in
+                            touchNormalizedX = min(1.0, max(0.0, x / max(1, geo.size.width)))
+                        },
+                        onTouchMove: { x in
+                            touchNormalizedX = min(1.0, max(0.0, x / max(1, geo.size.width)))
+                        },
+                        onCancelTouch: {
+                            touchNormalizedX = nil
+                        }
+                    )
+                    .allowsHitTesting(effect == .firefly)
+                )
+            }
             .frame(maxWidth: .infinity, maxHeight: 28)
-            .contentShape(Rectangle())
+            .clipped()
+            .onTapGesture(count: 2) {
+                if !spectrum.isCapturing {
+                    spectrum.start()
+                }
+                onWake()
+            }
             .onTapGesture {
                 onWake()
             }
 
-            TimelineView(.animation(minimumInterval: 1.0)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let shiftX = CGFloat(sin(t * 0.08) * 4.0)
-                let shiftY = CGFloat(cos(t * 0.05) * 2.0)
+            if effect != .alwaysOnClock {
+                TimelineView(.animation(minimumInterval: 1.0)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let shiftX = CGFloat(sin(t * 0.08) * 4.0)
+                    let shiftY = CGFloat(cos(t * 0.05) * 2.0)
 
-                HStack(spacing: 8) {
-                    Text("\(weatherIcon) \(tempText)")
-                        .font(fontManager.font(size: 10, bold: false))
-                        .foregroundColor(.white.opacity(0.7))
-                        .fixedSize()
+                    HStack(spacing: 8) {
+                        Text("\(weatherIcon) \(tempText)")
+                            .font(fontManager.font(size: 10, bold: false))
+                            .foregroundColor(.white.opacity(0.7))
+                            .fixedSize()
 
-                    Text(timeString)
-                        .font(fontManager.font(size: 12, bold: true))
-                        .monospacedDigit()
-                        .foregroundColor(resolvedAccent)
-                        .fixedSize()
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.06))
-                .cornerRadius(6)
-                .offset(x: shiftX, y: shiftY)
-                .onTapGesture {
-                    onWake()
+                        Text(timeString)
+                            .font(fontManager.font(size: 12, bold: true))
+                            .monospacedDigit()
+                            .foregroundColor(resolvedAccent)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.06))
+                    .cornerRadius(6)
+                    .offset(x: shiftX, y: shiftY)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .onTapGesture(count: 2) {
+                        if !spectrum.isCapturing {
+                            spectrum.start()
+                        }
+                        onWake()
+                    }
+                    .onTapGesture {
+                        onWake()
+                    }
                 }
             }
         }
@@ -844,9 +1477,62 @@ struct OLEDScreensaverView: View {
         let all = ScreensaverEffect.allCases
         guard let idx = all.firstIndex(of: effect) else {
             effect = .plasmaWave
+            persistEffect(.plasmaWave)
             return
         }
         let nextIdx = (idx + step + all.count) % all.count
-        effect = all[nextIdx]
+        let next = all[nextIdx]
+        effect = next
+        persistEffect(next)
+    }
+
+    private func persistEffect(_ newEffect: ScreensaverEffect) {
+        UserDefaults.standard.set(newEffect.rawValue, forKey: "pulsebar.screensaver.effect")
+        DispatchQueue.global(qos: .utility).async {
+            let store = WeatherFinanceService()
+            var settings = store.loadSettings()
+            settings.screensaverEffect = newEffect.rawValue
+            store.saveSettings(settings)
+        }
+    }
+}
+
+struct KeySparkOverlayView: View {
+    @ObservedObject var pet: CyberPetService
+    var accentColor: Color = .cyan
+    @ObservedObject private var themeManager = PulseThemeManager.shared
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let age = t - pet.lastKeySparkTime
+            Canvas { context, size in
+                guard pet.lastKeySparkTime > 0, age >= 0, age < 0.32 else { return }
+                let progress = age / 0.32
+                let alpha = 1.0 - progress
+                let x = max(8, min(size.width - 8, pet.lastKeyNormalizedX * size.width))
+                let col = themeManager.accent(for: accentColor)
+                let spread = CGFloat(6.0 + progress * 22.0)
+
+                // Bottom edge spark glow
+                let glowRect = CGRect(x: x - spread, y: size.height - 3.0, width: spread * 2, height: 3.0)
+                context.fill(
+                    Path(roundedRect: glowRect, cornerRadius: 1.5),
+                    with: .color(col.opacity(alpha * 0.75))
+                )
+
+                // Rising spark particles
+                for i in -1...1 {
+                    let px = x + CGFloat(i) * CGFloat(3.0 + progress * 9.0)
+                    let py = size.height - 2.0 - CGFloat(progress) * (i == 0 ? 11.0 : 7.5)
+                    let r: CGFloat = i == 0 ? 2.0 : 1.3
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)),
+                        with: .color(.white.opacity(alpha * 0.9))
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

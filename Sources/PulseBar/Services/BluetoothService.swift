@@ -13,6 +13,15 @@ struct BluetoothDeviceInfo: Identifiable {
     let rightBattery: Int?
     let caseBattery: Int?
 
+    var lowestBattery: Int? {
+        [mainBattery, leftBattery, rightBattery, caseBattery].compactMap { $0 }.min()
+    }
+
+    var hasLowBattery: Bool {
+        guard isConnected, let minVal = lowestBattery else { return false }
+        return minVal < 15
+    }
+
     enum DeviceKind {
         case headphones
         case mouse
@@ -42,6 +51,7 @@ struct BluetoothSnapshot {
 }
 
 final class BluetoothService {
+    static let didChangeNotification = Notification.Name("PulseBarBluetoothDidChange")
     private static let virtualAudioKeywords = [
         "pulsebar", "blackhole", "soundflower", "background music", "microsoft teams audio"
     ]
@@ -55,7 +65,22 @@ final class BluetoothService {
             guard let self = self else { return }
             let now = Date()
             if forceBTScan || now.timeIntervalSince(self.lastBTScan) > 10.0 {
-                self.cachedProfilerInfo = self.scanBluetoothProfilerBattery()
+                var merged = self.scanBluetoothProfilerBattery()
+                let ioregInfo = self.scanIORegBattery()
+                for (key, val) in ioregInfo {
+                    if let existing = merged[key] {
+                        merged[key] = (
+                            main: existing.main ?? val.main,
+                            left: existing.left ?? val.left,
+                            right: existing.right ?? val.right,
+                            caseBat: existing.caseBat ?? val.caseBat,
+                            kind: existing.kind
+                        )
+                    } else {
+                        merged[key] = val
+                    }
+                }
+                self.cachedProfilerInfo = merged
                 self.lastBTScan = now
             }
             let devices = self.buildPairedDevicesList()
@@ -82,6 +107,7 @@ final class BluetoothService {
                 }
             }
             DispatchQueue.main.async {
+                NotificationCenter.default.post(name: didChangeNotification, object: nil)
                 completion?()
             }
         }
@@ -240,9 +266,64 @@ final class BluetoothService {
     }
 
     private func parsePercent(_ value: Any?) -> Int? {
+        if let num = value as? Int {
+            return num
+        }
         guard let str = value as? String else { return nil }
         let digits = str.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
         return Int(digits)
+    }
+
+    private func scanIORegBattery() -> [String: (main: Int?, left: Int?, right: Int?, caseBat: Int?, kind: BluetoothDeviceInfo.DeviceKind)] {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
+        proc.arguments = ["-r", "-k", "BatteryPercent", "-a"]
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+
+        do {
+            try proc.run()
+        } catch {
+            return [:]
+        }
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else {
+            return [:]
+        }
+
+        var result: [String: (main: Int?, left: Int?, right: Int?, caseBat: Int?, kind: BluetoothDeviceInfo.DeviceKind)] = [:]
+        for item in plist {
+            guard let name = (item["Product"] as? String) ?? (item["DeviceName"] as? String) else { continue }
+            let main = item["BatteryPercent"] as? Int
+            let left = item["BatteryPercentLeft"] as? Int
+            let right = item["BatteryPercentRight"] as? Int
+            let caseBat = item["BatteryPercentCase"] as? Int
+            guard main != nil || left != nil || right != nil || caseBat != nil else { continue }
+
+            let lower = name.lowercased()
+            let kind: BluetoothDeviceInfo.DeviceKind
+            if lower.contains("airpods") || lower.contains("buds") || lower.contains("head") {
+                kind = .headphones
+            } else if lower.contains("mouse") || lower.contains("trackpad") {
+                kind = .mouse
+            } else if lower.contains("keyboard") {
+                kind = .keyboard
+            } else {
+                kind = .other
+            }
+
+            let tuple = (main: main, left: left, right: right, caseBat: caseBat, kind: kind)
+            if let addr = (item["DeviceAddress"] as? String)?.lowercased().replacingOccurrences(of: "-", with: ":") {
+                result[addr] = tuple
+            }
+            result[lower] = tuple
+        }
+        return result
     }
 
     private func listAudioOutputs() -> [AudioOutputDevice] {

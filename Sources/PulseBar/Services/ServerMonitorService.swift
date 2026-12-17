@@ -19,11 +19,14 @@ struct ServerStatus: Identifiable {
     var httpStatus: Int? = nil
 }
 
-final class ServerMonitorService {
+final class ServerMonitorService: ObservableObject {
     static let configURL: URL = {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return home.appendingPathComponent(".config/pulsebar/servers.json")
     }()
+
+    @Published var hasDownServer: Bool = false
+    @Published var downServerSummary: String? = nil
 
     private let queue = DispatchQueue(label: "com.pulsebar.servers", qos: .utility)
     private let cacheLock = NSLock()
@@ -100,6 +103,11 @@ final class ServerMonitorService {
                 self.cacheLock.lock()
                 self.cachedStatuses = final
                 self.cacheLock.unlock()
+
+                let downServers = final.filter { !$0.isUp }
+                self.hasDownServer = !downServers.isEmpty
+                self.downServerSummary = downServers.isEmpty ? nil : downServers.map { $0.name }.joined(separator: ", ")
+
                 completion(final)
             }
         }

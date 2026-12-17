@@ -39,25 +39,25 @@ Turns the MacBook Pro Touch Bar into a modular telemetry deck, broadcast-grade R
 Real-time CPU sparkline, RAM usage (`used / total`), and network throughput (`↓ RX / ↑ TX`).
 ![HUD](docs/screenshots/HUD.png)
 
-#### `PWR` — Power & Thermals
-Battery percentage, live AC/battery wattage (`W`), CPU/SoC temperature, and fan RPM readout.
+#### `PWR` — Power & Thermals (`PWR+`)
+Battery percentage, real-time cable/battery telemetry (`V / A / W` and USB-C/MagSafe adapter wattage), CPU/SoC temperature, and fan RPM readout.
 ![PWR](docs/screenshots/PWR.png)
 
 #### `DSK` — Wi-Fi & Storage
 Live Wi-Fi RSSI (`dBm`) + link rate, SSD free space indicator, and quick Trash status/empty action.
 ![DSK](docs/screenshots/DSK.png)
 
-#### `SLP` — Caffeine & Privacy Indicator
-Keep-awake timer presets (`15m`, `30m`, `60m`, `90m`) paired with a live mic/camera privacy dot.
+#### `SLP` — Caffeine, Privacy & Screen-Share Mode
+Keep-awake timer presets (`15m`, `30m`, `60m`, `90m`), live mic/camera privacy dot, and **Privacy / Screen-Share (`MASK`)** mode hiding `VPN` IPs, `GIT` repo names, and personal `NTF` alerts.
 ![SLP](docs/screenshots/SLP.png)
 
 ---
 
 ### Audio, Music & Broadcast RTA
 
-#### `VIS` — Spectrum & RTA Studio (9 Presets)
+#### `VIS` — Spectrum & RTA Studio
 System-wide audio analyzer via **CoreAudio Process Tap** (no virtual audio driver required):
-- **9 visualizers:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`
+- **Visualizers:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`, `FERRO` (ferrofluid), `LASER`, `HORZN` (synthwave horizon), `VU` (vintage analog needle meters) + optional `CRT / Glitch` overlay (outside RTA)
 - **RTA Studio:** 28 ISO 1/3-octave bands (`25 Hz – 16 kHz`), Blackman FFT window, Parseval zero-scalloping calibration, and zero-latency bypass in RTA mode
 - **Broadcast standards & units:** `dBFS`, `LUFS`, `LKFS`, `dBu`, `dBV` with EBU R128 / EBU R68 / DIN 45406 scales and customizable clip threshold line
 
@@ -81,15 +81,15 @@ System-wide audio analyzer via **CoreAudio Process Tap** (no virtual audio drive
 </details>
 
 #### `MUS` — Media & Live Lyrics
-Controls for Spotify, Apple Music, and Yandex Music with album artwork capsule, track progress slider, and live synced lyrics.
+Controls for Spotify (including native Like), Apple Music, and Yandex Music (desktop + browser tabs) with album artwork capsule, track progress slider, live synced lyrics, and an expandable **Artwork + Synced Lyrics Popup** (`LYR`).
 ![MUS](docs/screenshots/MUS.png)
 
 #### `MIX` — Per-App Audio Mixer
-Independent volume sliders and mute toggles for System output, Microphone, and active audio apps.
+Independent volume sliders and mute toggles for System output, Microphone, Spotify/Music, VLC, and active browser `<audio>`/`<video>` tabs (Chrome, Safari, Arc, Brave, Yandex) with live **VU activity dots**, **per-device volume profiles + Safe Volume Guard**, and **Voice Ducking / Auto-Pause** on calls.
 ![MIX](docs/screenshots/MIX.png)
 
 #### `BT` — Bluetooth & Output Switcher
-Connected Bluetooth device battery levels and one-tap audio output switching.
+Separate `L · R · Case` battery levels (with <15% low-battery alerts) and one-tap connect/audio output switching.
 ![BT](docs/screenshots/BT.png)
 
 ---
@@ -179,8 +179,11 @@ Interactive Touch Bar arena with tap shockwaves and 3 switchable modes:
 - **BALL** — Stickman soccer with headers, lob arcs, and cannon shots:
 ![STCK BALL](docs/screenshots/STCK_BALL.png)
 
-#### OLED Screensavers (11 Effects)
-Activates automatically on idle (or via double-tap on the clock): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, and `RTA Studio`.
+#### OLED Screensavers (20 Effects) + Key Spark
+- **20 Screensavers** (idle or double-tap the clock): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, `RTA Studio`, `Always-On Clock`, `Matrix Code`, `Auto-Shuffle` (60s cycle), `Warp Drive`, `DVD Bounce`, `Fireflies` (touch-scatter), `Neon Rain`, `Radar Sweep`, `Night Breath`.
+- **Key Spark**: neon sparks directly above each pressed key.
+- **Weather & Rates:** tap weather to expand a **12-hour hourly forecast**; currency rates auto-refresh daily.
+- **Persistent Alerts:** `SRV!` / `VPN!` status-bar beacon, auto-captured `DL` clipboard pill with bottom progress bar, and thermal/CPU-reactive `LAVA`/`STCK`/`MEME`.
 
 ![Screensaver Effects](docs/screenshots/SAVER_ALL.png)
 
@@ -219,9 +222,17 @@ Activates automatically on idle (or via double-tap on the clock): `Plasma Wave`,
 
 ## Build & Run
 
+One-command install (auto-creates `PulseBar Local Dev` signing cert, builds, installs to `/Applications`, and launches):
+
 ```bash
 git clone https://github.com/xanax01d/PulseBar.git
 cd PulseBar
+./scripts/install.sh
+```
+
+Or build manually:
+
+```bash
 ./scripts/build_app.sh
 cp -R build/PulseBar.app /Applications/
 open -a /Applications/PulseBar.app

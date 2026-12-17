@@ -3,6 +3,7 @@ import SwiftUI
 struct GitModuleView: View {
     @ObservedObject var service: GitModuleService
     @ObservedObject private var fontManager = PulseFontManager.shared
+    @AppStorage(SleepAndPrivacyService.privacyModeDefaultsKey) private var isPrivacyMode: Bool = false
 
     var body: some View {
         let snap = service.snapshot
@@ -17,7 +18,7 @@ struct GitModuleView: View {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(.orange)
-                        Text(snap.repoName)
+                        Text(isPrivacyMode ? "••••••" : snap.repoName)
                             .font(fontManager.font(size: 9.5, bold: true))
                             .foregroundColor(.white)
                             .lineLimit(1)
@@ -47,6 +48,34 @@ struct GitModuleView: View {
                         .font(.system(size: 9, weight: .black, design: .monospaced))
                         .foregroundColor(.yellow)
                         .fixedSize()
+
+                    if snap.hasDiffStats {
+                        HStack(spacing: 1) {
+                            Text("+\(snap.diffAddedLines)")
+                                .foregroundColor(.green)
+                            Text("/")
+                                .foregroundColor(.white.opacity(0.45))
+                            Text("-\(snap.diffDeletedLines)")
+                                .foregroundColor(.red)
+                        }
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .fixedSize()
+                    }
+
+                    if snap.isUncommittedReminderDue {
+                        HStack(spacing: 2) {
+                            Image(systemName: "clock.badge.exclamationmark")
+                                .font(.system(size: 8, weight: .bold))
+                            Text("\(max(2, snap.hoursSinceLastCommit))h+")
+                                .font(.system(size: 8, weight: .black, design: .monospaced))
+                        }
+                        .foregroundColor(.orange)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.2))
+                        .cornerRadius(4)
+                        .fixedSize()
+                    }
                 } else {
                     Text("CLEAN")
                         .font(.system(size: 8.5, weight: .black, design: .monospaced))

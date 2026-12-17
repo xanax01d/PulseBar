@@ -39,7 +39,17 @@ final class PulseThemeManager: ObservableObject {
     }
 
     var visibleModes: [PulseMode] {
-        let filtered = PulseMode.allCases.filter { enabledModes.contains($0.rawValue) }
+        let savedOrder = UserDefaults.standard.stringArray(forKey: "pulsebar.moduleOrder") ?? []
+        var orderedModes: [PulseMode] = []
+        for raw in savedOrder {
+            if let mode = PulseMode(rawValue: raw), !orderedModes.contains(mode) {
+                orderedModes.append(mode)
+            }
+        }
+        for mode in PulseMode.allCases where !orderedModes.contains(mode) {
+            orderedModes.append(mode)
+        }
+        let filtered = orderedModes.filter { enabledModes.contains($0.rawValue) }
         return filtered.isEmpty ? [.hud] : filtered
     }
 }

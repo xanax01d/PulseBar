@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct LyricLine: Identifiable {
+struct LyricLine: Identifiable, Equatable {
     let id = UUID()
     let time: TimeInterval
     let text: String
@@ -182,19 +182,34 @@ final class LyricsService {
     }
 
     func currentLine(in lines: [LyricLine], at position: TimeInterval) -> String? {
+        guard let idx = currentLineIndex(in: lines, at: position) else { return nil }
+        return lines[idx].text
+    }
+
+    func currentLineIndex(in lines: [LyricLine], at position: TimeInterval) -> Int? {
         guard !lines.isEmpty else { return nil }
-        var latest: String?
+        var latestIndex: Int?
         let targetTime = position + syncOffset
-        for line in lines {
+        for (idx, line) in lines.enumerated() {
             if line.time <= targetTime {
                 if !line.text.isEmpty {
-                    latest = line.text
+                    latestIndex = idx
                 }
             } else {
                 break
             }
         }
-        return latest
+        return latestIndex
+    }
+
+    func cachedLyrics(for artist: String, track: String) -> [LyricLine]? {
+        let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTrack = Self.cleanTrackTitle(track)
+        guard !cleanArtist.isEmpty, !cleanTrack.isEmpty else { return nil }
+        let key = "\(cleanArtist.lowercased())::\(cleanTrack.lowercased())"
+        lock.lock()
+        defer { lock.unlock() }
+        return cache[key]
     }
 
     private static func cleanTrackTitle(_ raw: String) -> String {

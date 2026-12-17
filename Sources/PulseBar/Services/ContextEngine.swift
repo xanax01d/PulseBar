@@ -70,7 +70,17 @@ enum PulseMode: String, CaseIterable, Identifiable {
     }
 }
 
+struct AppMorphRule: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var match: String
+    var modeRaw: String
+
+    var mode: PulseMode? { PulseMode(rawValue: modeRaw) }
+}
+
 final class ContextEngine: ObservableObject {
+    static let customMorphRulesKey = "pulsebar.autoMorphRules"
+
     @Published var currentMode: PulseMode = {
         if let raw = UserDefaults.standard.string(forKey: "pulsebar.lastMode"),
            let saved = PulseMode(rawValue: raw) {
@@ -88,9 +98,30 @@ final class ContextEngine: ObservableObject {
     }
     @Published var activeAppName: String = "macOS"
     @Published var activeBundleID: String = ""
+    @Published var customMorphRules: [AppMorphRule] = ContextEngine.loadCustomMorphRules()
 
     private var manualOverride: Bool = false
     private var thermalTriggered: Bool = false
+
+    static func loadCustomMorphRules() -> [AppMorphRule] {
+        guard
+            let data = UserDefaults.standard.data(forKey: customMorphRulesKey),
+            let decoded = try? JSONDecoder().decode([AppMorphRule].self, from: data)
+        else {
+            return []
+        }
+        return decoded
+    }
+
+    static func saveCustomMorphRules(_ rules: [AppMorphRule]) {
+        if let data = try? JSONEncoder().encode(rules) {
+            UserDefaults.standard.set(data, forKey: customMorphRulesKey)
+        }
+    }
+
+    func reloadCustomMorphRules() {
+        customMorphRules = Self.loadCustomMorphRules()
+    }
 
     private let powerHeavyKeywords = [
         "steam", "dota", "cs2", "minecraft", "blender", "obs",
@@ -117,18 +148,27 @@ final class ContextEngine: ObservableObject {
         guard autoMorphEnabled else { return }
 
         let target = "\(name.lowercased()) \(bundleID.lowercased())"
+        let rules = Self.loadCustomMorphRules()
+        if rules != customMorphRules {
+            customMorphRules = rules
+        }
+
+        if let customMatch = rules.first(where: {
+            let m = $0.match.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !m.isEmpty && target.contains(m)
+        }), let customMode = customMatch.mode {
+            autoSwitchMode(to: customMode)
+            return
+        }
+
         if musicKeywords.contains(where: { target.contains($0) }) {
-            manualOverride = false
-            switchMode(to: .music)
+            autoSwitchMode(to: .music)
         } else if mixerCallKeywords.contains(where: { target.contains($0) }) {
-            manualOverride = false
-            switchMode(to: .mixer)
+            autoSwitchMode(to: .mixer)
         } else if powerHeavyKeywords.contains(where: { target.contains($0) }) {
-            manualOverride = false
-            switchMode(to: .power)
+            autoSwitchMode(to: .power)
         } else if appExtensionKeywords.contains(where: { target.contains($0) }) {
-            manualOverride = false
-            switchMode(to: .apps)
+            autoSwitchMode(to: .apps)
         }
     }
 
@@ -137,7 +177,7 @@ final class ContextEngine: ObservableObject {
         let thermalHot = cpuTemp >= 92.0 || fanRPM >= 4800 || watts <= -38.0
         if thermalHot && !thermalTriggered {
             thermalTriggered = true
-            switchMode(to: .power)
+            autoSwitchMode(to: .power)
         } else if (cpuTemp <= 0 || cpuTemp < 82.0) && fanRPM < 3800 && watts > -28.0 {
             thermalTriggered = false
         }
@@ -151,14 +191,21 @@ final class ContextEngine: ObservableObject {
     func cycleMode(forward: Bool) {
         manualOverride = true
         let all = PulseThemeManager.shared.visibleModes
+        guard !all.isEmpty else { return }
         guard let idx = all.firstIndex(of: currentMode) else {
-            if let first = all.first { switchMode(to: first) }
+            switchMode(to: all[0])
             return
         }
         let nextIdx = forward
             ? (idx + 1) % all.count
             : (idx - 1 + all.count) % all.count
         switchMode(to: all[nextIdx])
+    }
+
+    private func autoSwitchMode(to mode: PulseMode) {
+        guard PulseThemeManager.shared.visibleModes.contains(mode) else { return }
+        manualOverride = false
+        switchMode(to: mode)
     }
 
     private func switchMode(to mode: PulseMode) {

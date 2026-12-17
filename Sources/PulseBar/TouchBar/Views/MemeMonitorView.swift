@@ -112,12 +112,13 @@ struct MemeMonitorView: View {
     @AppStorage("pulsebar.meme.sfw") private var sfwMode: Bool = false
 
     private static var cachedRamPercent: Double = 0
+    private static var cachedSwapGB: Double = 0
     private static var lastRamSampleTime: TimeInterval = 0
 
-    private static func currentRamPercent() -> Double {
+    private static func currentMemoryPressure() -> (ramPercent: Double, swapUsedGB: Double) {
         let now = Date.timeIntervalSinceReferenceDate
         if now - lastRamSampleTime < 4.0 && lastRamSampleTime > 0 {
-            return cachedRamPercent
+            return (cachedRamPercent, cachedSwapGB)
         }
         lastRamSampleTime = now
 
@@ -129,16 +130,22 @@ struct MemeMonitorView: View {
                 host_statistics64(host, HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return cachedRamPercent }
+        if result == KERN_SUCCESS {
+            let pageSize = UInt64(vm_kernel_page_size)
+            let active = UInt64(stats.active_count) * pageSize
+            let wired = UInt64(stats.wire_count) * pageSize
+            let compressed = UInt64(stats.compressor_page_count) * pageSize
+            let used = Double(active + wired + compressed)
+            let total = Double(max(1, ProcessInfo.processInfo.physicalMemory))
+            cachedRamPercent = min(100, max(0, (used / total) * 100.0))
+        }
 
-        let pageSize = UInt64(vm_kernel_page_size)
-        let active = UInt64(stats.active_count) * pageSize
-        let wired = UInt64(stats.wire_count) * pageSize
-        let compressed = UInt64(stats.compressor_page_count) * pageSize
-        let used = Double(active + wired + compressed)
-        let total = Double(max(1, ProcessInfo.processInfo.physicalMemory))
-        cachedRamPercent = min(100, max(0, (used / total) * 100.0))
-        return cachedRamPercent
+        var swap = xsw_usage()
+        var swapSize = MemoryLayout<xsw_usage>.stride
+        if sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0 {
+            cachedSwapGB = Double(swap.xsu_used) / (1024.0 * 1024.0 * 1024.0)
+        }
+        return (cachedRamPercent, cachedSwapGB)
     }
 
     private var activeIndex: Int {
@@ -147,10 +154,10 @@ struct MemeMonitorView: View {
         }
         let now = Date.timeIntervalSinceReferenceDate
         let slot = Int(now / 30.0)
-        let ramPercent = Self.currentRamPercent()
+        let mem = Self.currentMemoryPressure()
 
-        if cpuPercent >= 85 || cpuTemp >= 88 {
-            let hotPool = [0, 17, 31] // fine, elmo, walter
+        if cpuTemp >= 88 || cpuPercent >= 85 {
+            let hotPool = [0, 17, 31, 51] // fine, elmo, walter, vader (thermal throttle)
             return hotPool[slot % hotPool.count]
         }
         if cpuPercent >= 70 || cpuTemp >= 78 {
@@ -162,11 +169,11 @@ struct MemeMonitorView: View {
             return offlinePool[slot % offlinePool.count]
         }
         if !isCharging && batteryPercent > 0 && batteryPercent <= 25 {
-            let lowBatPool = [5, 27, 56] // panic, cry, jerry
+            let lowBatPool = [5, 27, 56, 59] // panic, cry, jerry, pepecry
             return lowBatPool[slot % lowBatPool.count]
         }
-        if ramPercent >= 82 {
-            let ramPool = [15, 33, 21] // mind, brain, tom
+        if mem.ramPercent >= 82 || mem.swapUsedGB >= 4.0 {
+            let ramPool = [15, 33, 21, 47] // mind, brain, tom, homer_brain
             return ramPool[slot % ramPool.count]
         }
         if (now - pet.lastKeyTapTime) < 0.75 {

@@ -1,4 +1,58 @@
+import Darwin
 import SwiftUI
+
+final class PlaygroundThermalMonitor {
+    static let shared = PlaygroundThermalMonitor()
+
+    private var lastSampleTime: TimeInterval = 0
+    private var prevTicks: (user: UInt64, sys: UInt64, idle: UInt64, nice: UInt64)?
+    private var cached: (cpuPercent: Double, cpuTemp: Double, isOverheated: Bool) = (0, 0, false)
+
+    private init() {}
+
+    func currentState() -> (cpuPercent: Double, cpuTemp: Double, isOverheated: Bool) {
+        let now = Date.timeIntervalSinceReferenceDate
+        if lastSampleTime > 0 && (now - lastSampleTime) < 2.5 {
+            return cached
+        }
+        lastSampleTime = now
+        let cpu = readCPUUsage()
+        let temp = PulseHardwareSensors.readSnapshot().cpuTempCelsius
+        let hot = cpu > 85.0 || temp > 88.0
+        cached = (cpu, temp, hot)
+        return cached
+    }
+
+    private func readCPUUsage() -> Double {
+        var cpuInfo: processor_info_array_t?
+        var numCpuInfo: mach_msg_type_number_t = 0
+        var numCPUs: natural_t = 0
+        let err = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &numCPUs, &cpuInfo, &numCpuInfo)
+        guard err == KERN_SUCCESS, let info = cpuInfo else { return cached.cpuPercent }
+        defer {
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(numCpuInfo) * vm_size_t(MemoryLayout<integer_t>.stride))
+        }
+
+        var user: UInt64 = 0, sys: UInt64 = 0, idle: UInt64 = 0, nice: UInt64 = 0
+        for i in 0..<Int(numCPUs) {
+            let base = Int(CPU_STATE_MAX) * i
+            user += UInt64(bitPattern: Int64(info[base + Int(CPU_STATE_USER)]))
+            sys += UInt64(bitPattern: Int64(info[base + Int(CPU_STATE_SYSTEM)]))
+            idle += UInt64(bitPattern: Int64(info[base + Int(CPU_STATE_IDLE)]))
+            nice += UInt64(bitPattern: Int64(info[base + Int(CPU_STATE_NICE)]))
+        }
+
+        defer { prevTicks = (user, sys, idle, nice) }
+        guard let prev = prevTicks else { return cached.cpuPercent }
+        let du = user >= prev.user ? user - prev.user : 0
+        let ds = sys >= prev.sys ? sys - prev.sys : 0
+        let di = idle >= prev.idle ? idle - prev.idle : 0
+        let dn = nice >= prev.nice ? nice - prev.nice : 0
+        let total = du + ds + di + dn
+        guard total > 0 else { return cached.cpuPercent }
+        return min(100, max(0, Double(du + ds + dn) / Double(total) * 100.0))
+    }
+}
 
 enum LavaPalette: Int, CaseIterable {
     case magma = 0
@@ -118,7 +172,7 @@ final class LavaSimulation: ObservableObject {
         }
     }
 
-    func step(time: TimeInterval, bassEnergy: Float, highEnergy: Float, size: CGSize, metaballs: Bool) {
+    func step(time: TimeInterval, bassEnergy: Float, highEnergy: Float, size: CGSize, metaballs: Bool, isOverheated: Bool = false) {
         fieldWidth = size.width
         if lastTick == 0 {
             lastTick = time
@@ -142,15 +196,16 @@ final class LavaSimulation: ObservableObject {
             }
         }
 
-        // High frequencies spawn rising neon sparks/bubbles across actual size.width
-        if highEnergy > 0.16 && size.width > 10 && drops.count < 40 {
-            let spawnCount = highEnergy > 0.35 ? 2 : 1
+        // High frequencies (or thermal overheat) spawn rising neon sparks/bubbles across actual size.width
+        let effectiveHigh = isOverheated ? max(highEnergy, 0.45) : highEnergy
+        if effectiveHigh > 0.16 && size.width > 10 && drops.count < 44 {
+            let spawnCount = effectiveHigh > 0.35 ? 2 : 1
             for _ in 0..<spawnCount {
                 drops.append(LavaDrop(
                     x: CGFloat.random(in: 6...(size.width - 6)),
                     y: size.height - 4,
                     vx: CGFloat.random(in: -18...18),
-                    vy: -CGFloat.random(in: 24...52) * CGFloat(0.7 + highEnergy),
+                    vy: -CGFloat.random(in: 24...52) * CGFloat(0.7 + effectiveHigh),
                     radius: CGFloat.random(in: 1.0...2.0),
                     life: 1.0,
                     isHighSpark: true
@@ -160,9 +215,10 @@ final class LavaSimulation: ObservableObject {
 
         // Update metaballs if active
         if metaballs {
-            let boost = 1.0 + CGFloat(min(1.5, bassEnergy * 2.2))
+            let thermalBoost: CGFloat = isOverheated ? 1.85 : 1.0
+            let boost = (1.0 + CGFloat(min(1.5, bassEnergy * 2.2))) * thermalBoost
             for i in blobs.indices {
-                blobs[i].phase += Double(dt) * 2.2
+                blobs[i].phase += Double(dt) * (isOverheated ? 3.8 : 2.2)
                 blobs[i].xRatio += blobs[i].vxRatio * dt * boost
                 blobs[i].yRatio += blobs[i].vyRatio * dt * boost + CGFloat(sin(blobs[i].phase)) * 0.04 * dt
                 if blobs[i].xRatio < 0.05 { blobs[i].xRatio = 0.05; blobs[i].vxRatio = abs(blobs[i].vxRatio) }
@@ -263,9 +319,10 @@ struct NeonLavaView: View {
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let bass = spectrum.bands.prefix(6).reduce(0, +) / 6.0
                 let highs = spectrum.bands.suffix(8).reduce(0, +) / 8.0
+                let thermal = PlaygroundThermalMonitor.shared.currentState()
                 Canvas { context, size in
-                    sim.step(time: t, bassEnergy: bass, highEnergy: highs, size: size, metaballs: metaballsMode)
-                    drawLava(context: &context, size: size, time: t, bass: bass, highs: highs, palette: activePalette)
+                    sim.step(time: t, bassEnergy: bass, highEnergy: highs, size: size, metaballs: metaballsMode, isOverheated: thermal.isOverheated)
+                    drawLava(context: &context, size: size, time: t, bass: bass, highs: highs, palette: activePalette, isOverheated: thermal.isOverheated)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: 28)
@@ -287,7 +344,10 @@ struct NeonLavaView: View {
         paletteRaw = all[(idx + 1) % all.count].rawValue
     }
 
-    private func drawLava(context: inout GraphicsContext, size: CGSize, time: TimeInterval, bass: Float, highs: Float, palette: LavaPalette) {
+    private func drawLava(context: inout GraphicsContext, size: CGSize, time: TimeInterval, bass: Float, highs: Float, palette: LavaPalette, isOverheated: Bool = false) {
+        let topCol: Color = isOverheated ? .white : palette.topColor
+        let baseCol: Color = isOverheated ? Color(red: 0.95, green: 0.12, blue: 0.08) : palette.baseColor
+
         if metaballsMode {
             let glow = 0.65 + Double(min(1.0, bass)) * 0.35
             for blob in sim.blobs {
@@ -297,8 +357,8 @@ struct NeonLavaView: View {
                 let r = blob.radius * pulse
                 let outer = CGRect(x: cx - r, y: cy - r * 0.72, width: r * 2, height: r * 1.44)
                 let inner = CGRect(x: cx - r * 0.55, y: cy - r * 0.38, width: r * 1.1, height: r * 0.76)
-                context.fill(Path(ellipseIn: outer), with: .color(palette.baseColor.opacity(0.45 * glow)))
-                context.fill(Path(ellipseIn: inner), with: .color(palette.topColor.opacity(0.8 * glow)))
+                context.fill(Path(ellipseIn: outer), with: .color(baseCol.opacity(0.45 * glow)))
+                context.fill(Path(ellipseIn: inner), with: .color(topCol.opacity(0.8 * glow)))
             }
         }
 
@@ -312,7 +372,7 @@ struct NeonLavaView: View {
 
         for i in 0..<count {
             let x = CGFloat(i) * stepX
-            let ambient = CGFloat(sin(time * 2.4 + Double(i) * 0.25)) * 1.4
+            let ambient = CGFloat(sin(time * (isOverheated ? 4.2 : 2.4) + Double(i) * 0.25)) * (isOverheated ? 1.9 : 1.4)
             let y = min(size.height - 2, max(3, baseLevel + sim.heights[i] + ambient))
             let pt = CGPoint(x: x, y: y)
             fillPath.addLine(to: pt)
@@ -323,14 +383,14 @@ struct NeonLavaView: View {
         fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
         fillPath.closeSubpath()
 
-        let grad = Gradient(colors: [palette.topColor.opacity(0.85), palette.baseColor.opacity(0.9)])
+        let grad = Gradient(colors: [topCol.opacity(0.88), baseCol.opacity(0.92)])
         context.fill(fillPath, with: .linearGradient(grad, startPoint: CGPoint(x: 0, y: 4), endPoint: CGPoint(x: 0, y: size.height)))
         context.stroke(crestPath, with: .color(.white.opacity(0.75 + Double(min(0.25, highs)))), lineWidth: 1.5)
 
         // Splash droplets & high-frequency sparks
         for drop in sim.drops {
             let r = CGRect(x: drop.x - drop.radius, y: drop.y - drop.radius, width: drop.radius * 2, height: drop.radius * 2)
-            let col = drop.isHighSpark ? Color.white : palette.topColor
+            let col = drop.isHighSpark ? Color.white : topCol
             context.fill(Path(ellipseIn: r), with: .color(col.opacity(Double(drop.life))))
         }
     }

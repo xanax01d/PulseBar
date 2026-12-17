@@ -125,7 +125,7 @@ struct TouchBarSlider: NSViewRepresentable {
                     self.onEditingChanged?(false)
                 }
                 endEditingWorkItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: item)
             }
         }
     }
@@ -135,6 +135,7 @@ struct MixerModuleView: View {
     let snapshot: MixerSnapshot
     var onSetVolume: (String, Double) -> Void
     var onToggleMute: (String, Bool) -> Void
+    var onSetAllMuted: ((Bool) -> Void)? = nil
 
     @State private var localOverrides: [String: Double] = [:]
     @State private var draggingChannels: Set<String> = []
@@ -142,6 +143,8 @@ struct MixerModuleView: View {
     @State private var selectedChannelID: String = "master"
 
     @AppStorage(AudioMixerService.voiceDuckingDefaultsKey) private var voiceDuckingEnabled: Bool = false
+    @AppStorage(AudioMixerService.autoPauseOnCallDefaultsKey) private var autoPauseOnCallEnabled: Bool = false
+    @AppStorage(AudioMixerService.safeVolumeGuardDefaultsKey) private var safeVolumeGuardEnabled: Bool = true
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
 
@@ -161,25 +164,45 @@ struct MixerModuleView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(snapshot.channels) { ch in
+                        let hasOverride = (localOverrides[ch.id] != nil)
                         let activeVol = localOverrides[ch.id] ?? ch.volume
-                        let (accent, nsAccent) = colors(for: ch)
+                        let sliderVal = hasOverride ? activeVol : (ch.isMuted ? 0 : activeVol)
+                        let (accent, nsAccent) = colors(for: ch, hasOverride: hasOverride)
                         let isSelected = (ch.id == targetPresetChannelID)
+                        let isScreamingTab = (ch.subtitle != nil && ch.isPlayingAudio)
 
                         HStack(spacing: 5) {
-                            Button(action: { onToggleMute(ch.id, ch.isMuted) }) {
+                            Button(action: {
+                                PulseFeedbackService.shared.playTap()
+                                localOverrides.removeValue(forKey: ch.id)
+                                onToggleMute(ch.id, ch.isMuted)
+                            }) {
                                 Image(systemName: ch.icon)
                                     .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(accent)
+                                    .foregroundColor(isScreamingTab ? .orange : accent)
                                     .frame(width: 14, height: 20)
                             }
                             .buttonStyle(.plain)
 
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(ch.isPlayingAudio ? (isScreamingTab ? Color.orange : Color.green) : Color.white.opacity(0.22))
+                                        .frame(width: 4.5, height: 4.5)
+
                                     Text(ch.name)
                                         .font(fontManager.font(size: 8, bold: true))
-                                        .foregroundColor(accent)
-                                    Text(ch.isMuted ? "MUTE" : "\(Int((activeVol * 100).rounded()))%")
+                                        .foregroundColor(isScreamingTab ? .orange : accent)
+
+                                    if let sub = ch.subtitle, !sub.isEmpty {
+                                        Text(sub)
+                                            .font(fontManager.font(size: 7.5, bold: ch.isPlayingAudio))
+                                            .foregroundColor(ch.isPlayingAudio ? .orange : .white.opacity(0.55))
+                                            .lineLimit(1)
+                                            .frame(maxWidth: 48, alignment: .leading)
+                                    }
+
+                                    Text((!hasOverride && ch.isMuted) ? "MUTE" : "\(Int((activeVol * 100).rounded()))%")
                                         .font(fontManager.font(size: 8, bold: true))
                                         .monospacedDigit()
                                         .foregroundColor(.white.opacity(0.85))
@@ -191,7 +214,7 @@ struct MixerModuleView: View {
                                 }
 
                                 TouchBarSlider(
-                                    value: ch.isMuted ? 0 : activeVol,
+                                    value: sliderVal,
                                     tintColor: nsAccent,
                                     onEditingChanged: { editing in
                                         if editing {
@@ -213,15 +236,19 @@ struct MixerModuleView: View {
                                     localOverrides[ch.id] = newVal
                                     onSetVolume(ch.id, newVal)
                                 }
-                                .frame(width: 64, height: 12)
+                                .frame(width: ch.subtitle != nil ? 82 : 64, height: 12)
                             }
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(ch.isMuted ? Color.red.opacity(0.14) : accent.opacity(isSelected ? 0.18 : 0.10))
+                        .background(
+                            (!hasOverride && ch.isMuted)
+                                ? Color.red.opacity(0.14)
+                                : (isScreamingTab ? Color.orange.opacity(0.18) : accent.opacity(isSelected ? 0.18 : 0.10))
+                        )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
-                                .stroke(accent.opacity(isSelected ? 0.65 : 0.30), lineWidth: 1)
+                                .stroke((isScreamingTab ? Color.orange : accent).opacity(isSelected ? 0.65 : 0.30), lineWidth: 1)
                         )
                         .cornerRadius(6)
                     }
@@ -236,7 +263,7 @@ struct MixerModuleView: View {
                 }
             }
 
-            // Quick presets + Mute All + Voice Ducking
+            // Quick presets + Mute All + Voice Ducking + Auto-Pause + Safe Guard
             HStack(spacing: 3) {
                 ForEach([15, 50, 100], id: \.self) { pct in
                     Button(action: {
@@ -268,8 +295,12 @@ struct MixerModuleView: View {
                 Button(action: {
                     PulseFeedbackService.shared.playTap()
                     let shouldMute = !allMuted
-                    for ch in snapshot.channels where ch.isMuted != shouldMute {
-                        onToggleMute(ch.id, ch.isMuted)
+                    if let onSetAllMuted = onSetAllMuted {
+                        onSetAllMuted(shouldMute)
+                    } else {
+                        for ch in snapshot.channels where ch.isMuted != shouldMute {
+                            onToggleMute(ch.id, ch.isMuted)
+                        }
                     }
                 }) {
                     Image(systemName: allMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -298,12 +329,38 @@ struct MixerModuleView: View {
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
+
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    autoPauseOnCallEnabled.toggle()
+                }) {
+                    Image(systemName: "pause.circle.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(autoPauseOnCallEnabled ? .black : .white.opacity(0.75))
+                        .frame(width: 22, height: 24)
+                        .background(autoPauseOnCallEnabled ? themeManager.accent(for: .cyan) : Color.white.opacity(0.10))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    safeVolumeGuardEnabled.toggle()
+                }) {
+                    Image(systemName: "ear.trianglebadge.exclamationmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(safeVolumeGuardEnabled ? .black : .white.opacity(0.75))
+                        .frame(width: 22, height: 24)
+                        .background(safeVolumeGuardEnabled ? themeManager.accent(for: .green) : Color.white.opacity(0.10))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private func colors(for channel: MixerChannel) -> (Color, NSColor) {
-        if channel.isMuted {
+    private func colors(for channel: MixerChannel, hasOverride: Bool) -> (Color, NSColor) {
+        if channel.isMuted && !hasOverride {
             return (.red, .systemRed)
         }
         let base: Color
@@ -321,6 +378,9 @@ struct MixerModuleView: View {
         case "music":
             base = themeManager.accent(for: .red)
             nsBase = themeManager.currentTheme == .neon ? .systemRed : nsColor(for: base)
+        case "vlc":
+            base = themeManager.accent(for: .orange)
+            nsBase = themeManager.currentTheme == .neon ? .systemOrange : nsColor(for: base)
         default:
             base = themeManager.accent(for: .purple)
             nsBase = themeManager.currentTheme == .neon ? .systemPurple : nsColor(for: base)

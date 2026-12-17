@@ -16,6 +16,7 @@ struct DownloadedHistoryItem: Identifiable, Equatable {
 struct DownloadRadarSnapshot {
     var clipboardURL: String? = nil
     var clipboardHost: String = ""
+    var mediaLabel: String? = nil
     var isDirectFile: Bool = false
     var isDownloading: Bool = false
     var progress: Double = 0
@@ -28,8 +29,13 @@ struct DownloadRadarSnapshot {
     var recentDownloads: [DownloadedHistoryItem] = []
 }
 
-final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
+final class VideoDownloaderService: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static weak var sharedInstance: VideoDownloaderService?
+
+    @Published var detectedClipboardURL: String? = nil
+    @Published var detectedMediaLabel: String? = nil
+    @Published var activeDownloadProgress: Double? = nil
+    @Published var isDownloading: Bool = false
 
     private static let directExtensions: Set<String> = [
         "zip", "dmg", "pkg", "pdf", "gz", "tar", "tgz", "xz", "7z", "rar",
@@ -45,17 +51,76 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
     private var directUpdateHandler: (() -> Void)?
     private var directTargetName: String = ""
 
-    private var isDownloading = false
+    private var downloadingFlag = false
     private var progress: Double = 0
     private var statusText: String = ""
     private var isError = false
     private var format: DownloadFormat = .mp4
     private var downloadStartedAt: Date? = nil
     private var history: [DownloadedHistoryItem] = []
+    private var lastChangeCount: Int = -1
+    private var dismissedClipboardURL: String? = nil
+    private var clipboardTimer: Timer?
 
     override init() {
         super.init()
         Self.sharedInstance = self
+        DispatchQueue.main.async { [weak self] in
+            self?.startClipboardMonitor()
+        }
+    }
+
+    deinit {
+        clipboardTimer?.invalidate()
+    }
+
+    private func startClipboardMonitor() {
+        checkClipboard()
+        clipboardTimer?.invalidate()
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.checkClipboard()
+        }
+    }
+
+    func checkClipboard() {
+        let pasteboard = NSPasteboard.general
+        let currentCount = pasteboard.changeCount
+        guard currentCount != lastChangeCount else { return }
+        lastChangeCount = currentCount
+
+        let clipStr = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let match = Self.detectMediaInfo(from: clipStr) {
+            if match.url != dismissedClipboardURL {
+                detectedClipboardURL = match.url
+                detectedMediaLabel = match.label
+            }
+        } else {
+            dismissedClipboardURL = nil
+            detectedClipboardURL = nil
+            detectedMediaLabel = nil
+        }
+    }
+
+    func dismissDetectedClipboardURL() {
+        let current = detectedClipboardURL ?? NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let current, !current.isEmpty {
+            dismissedClipboardURL = current
+        }
+        detectedClipboardURL = nil
+        detectedMediaLabel = nil
+    }
+
+    func downloadDetectedClipboardURL(onUpdate: @escaping () -> Void = {}) {
+        guard let url = detectedClipboardURL else { return }
+        dismissDetectedClipboardURL()
+        startDownload(url: url, onUpdate: onUpdate)
+    }
+
+    private func publishDownloadState(downloading: Bool, progress: Double?) {
+        DispatchQueue.main.async {
+            self.isDownloading = downloading
+            self.activeDownloadProgress = downloading ? progress.map { min(1.0, max(0.0, $0)) } : nil
+        }
     }
 
     private var ytDlpPath: String? {
@@ -85,17 +150,21 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
     }
 
     func fetchSnapshot(completion: @escaping (DownloadRadarSnapshot) -> Void) {
+        checkClipboard()
         let clipStr = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var validURL: String? = nil
         var host = ""
+        var mediaLabel: String? = nil
         var direct = false
 
-        if let url = URL(string: clipStr),
+        if clipStr != dismissedClipboardURL,
+           let url = URL(string: clipStr),
            let scheme = url.scheme?.lowercased(),
            (scheme == "http" || scheme == "https"),
            let h = url.host {
             validURL = clipStr
             host = h.replacingOccurrences(of: "www.", with: "")
+            mediaLabel = Self.detectMediaInfo(from: clipStr)?.label
             direct = Self.isDirectDownloadURL(url)
         }
 
@@ -106,8 +175,9 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             let snap = DownloadRadarSnapshot(
                 clipboardURL: validURL,
                 clipboardHost: host,
+                mediaLabel: mediaLabel,
                 isDirectFile: direct,
-                isDownloading: self.isDownloading,
+                isDownloading: self.downloadingFlag,
                 progress: self.progress,
                 statusText: self.statusText,
                 isError: self.isError,
@@ -126,7 +196,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
 
     func startDownload(url: String, onUpdate: @escaping () -> Void) {
         lock.lock()
-        guard !isDownloading else {
+        guard !downloadingFlag else {
             lock.unlock()
             return
         }
@@ -143,17 +213,19 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             statusText = "yt-dlp не найден"
             isError = true
             lock.unlock()
+            publishDownloadState(downloading: false, progress: nil)
             onUpdate()
             return
         }
 
         lock.lock()
-        isDownloading = true
+        downloadingFlag = true
         progress = 0
         statusText = "Старт..."
         isError = false
         downloadStartedAt = Date()
         lock.unlock()
+        publishDownloadState(downloading: true, progress: 0)
         onUpdate()
 
         queue.async { [weak self] in
@@ -205,6 +277,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
                         self.progress = pct
                         self.statusText = "\(Int((pct * 100).rounded()))%"
                         self.lock.unlock()
+                        self.publishDownloadState(downloading: true, progress: pct)
                         DispatchQueue.main.async { onUpdate() }
                     }
                 }
@@ -222,9 +295,9 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             pipe.fileHandleForReading.readabilityHandler = nil
             self.lock.lock()
             self.currentProcess = nil
-            let wasCancelled = !self.isDownloading
+            let wasCancelled = !self.downloadingFlag
             let success = !launchFailed && proc.terminationStatus == 0 && !wasCancelled
-            self.isDownloading = false
+            self.downloadingFlag = false
             self.progress = success ? 1.0 : 0.0
             if wasCancelled {
                 self.statusText = "Отменено"
@@ -238,6 +311,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
                 self.isError = true
             }
             self.lock.unlock()
+            self.publishDownloadState(downloading: false, progress: nil)
 
             if success, let latest = self.findLatestDownload() {
                 self.recordHistory(url: latest.url, name: latest.name, size: latest.size)
@@ -248,7 +322,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
 
     private func startDirectDownload(url: URL, onUpdate: @escaping () -> Void) {
         lock.lock()
-        isDownloading = true
+        downloadingFlag = true
         progress = 0
         statusText = "0%"
         isError = false
@@ -257,6 +331,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
         let name = url.lastPathComponent.isEmpty ? "download" : url.lastPathComponent
         directTargetName = name
         lock.unlock()
+        publishDownloadState(downloading: true, progress: 0)
         onUpdate()
 
         let config = URLSessionConfiguration.default
@@ -277,6 +352,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
         statusText = "\(Int((pct * 100).rounded()))%"
         let cb = directUpdateHandler
         lock.unlock()
+        publishDownloadState(downloading: true, progress: pct)
         if let cb = cb {
             DispatchQueue.main.async { cb() }
         }
@@ -297,7 +373,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             recordHistory(url: dest, name: dest.lastPathComponent, size: sizeStr)
 
             lock.lock()
-            isDownloading = false
+            downloadingFlag = false
             progress = 1.0
             statusText = "Готово!"
             isError = false
@@ -305,11 +381,12 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             let cb = directUpdateHandler
             directUpdateHandler = nil
             lock.unlock()
+            publishDownloadState(downloading: false, progress: nil)
             session.finishTasksAndInvalidate()
             if let cb = cb { DispatchQueue.main.async { cb() } }
         } catch {
             lock.lock()
-            isDownloading = false
+            downloadingFlag = false
             progress = 0
             statusText = "Ошибка сохранения"
             isError = true
@@ -317,6 +394,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
             let cb = directUpdateHandler
             directUpdateHandler = nil
             lock.unlock()
+            publishDownloadState(downloading: false, progress: nil)
             session.finishTasksAndInvalidate()
             if let cb = cb { DispatchQueue.main.async { cb() } }
         }
@@ -327,7 +405,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
         let nsErr = error as NSError
         lock.lock()
         let wasCancelled = nsErr.code == NSURLErrorCancelled
-        isDownloading = false
+        downloadingFlag = false
         progress = 0
         statusText = wasCancelled ? "Отменено" : String(error.localizedDescription.prefix(28))
         isError = !wasCancelled
@@ -335,6 +413,7 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
         let cb = directUpdateHandler
         directUpdateHandler = nil
         lock.unlock()
+        publishDownloadState(downloading: false, progress: nil)
         session.finishTasksAndInvalidate()
         if let cb = cb { DispatchQueue.main.async { cb() } }
     }
@@ -346,11 +425,12 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
         let startedAt = downloadStartedAt
         currentProcess = nil
         currentDownloadTask = nil
-        isDownloading = false
+        downloadingFlag = false
         progress = 0
         statusText = "Отменено"
         isError = false
         lock.unlock()
+        publishDownloadState(downloading: false, progress: nil)
 
         proc?.terminate()
         task?.cancel()
@@ -416,6 +496,39 @@ final class VideoDownloaderService: NSObject, URLSessionDownloadDelegate {
     private static func isDirectDownloadURL(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         return directExtensions.contains(ext)
+    }
+
+    static func detectMediaInfo(from rawString: String) -> (url: String, label: String)? {
+        let trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            let url = URL(string: trimmed),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let rawHost = url.host?.lowercased()
+        else {
+            return nil
+        }
+
+        let host = rawHost
+            .replacingOccurrences(of: #"^(www\.|m\.)"#, with: "", options: .regularExpression)
+
+        if host == "youtube.com" || host == "youtu.be" || host == "music.youtube.com" {
+            return (trimmed, "YouTube")
+        }
+        if host == "twitch.tv" || host == "clips.twitch.tv" {
+            return (trimmed, "Twitch")
+        }
+        if host == "tiktok.com" || host == "vm.tiktok.com" || host == "vt.tiktok.com" {
+            return (trimmed, "TikTok")
+        }
+        if host == "vimeo.com" || host == "player.vimeo.com" {
+            return (trimmed, "Vimeo")
+        }
+        if (host == "instagram.com" || host == "instagr.am"),
+           url.path.lowercased().contains("/reel") {
+            return (trimmed, "IG Reels")
+        }
+        return nil
     }
 
     private func findLatestDownload() -> (url: URL, name: String, size: String)? {

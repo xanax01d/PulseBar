@@ -102,6 +102,198 @@ struct AudioVisualizerView: View {
     }
 }
 
+// MARK: - Large Artwork + Synced Lyrics Popup
+
+final class LyricsPopupState: ObservableObject {
+    static let shared = LyricsPopupState()
+
+    @Published var isVisible: Bool = false
+    @Published var snapshot: MusicSnapshot = MusicSnapshot()
+    @Published var currentPosition: TimeInterval = 0
+
+    private let lyricsHelper = LyricsService()
+
+    var activeLineIndex: Int? {
+        lyricsHelper.currentLineIndex(in: snapshot.lyricLines, at: currentPosition)
+    }
+}
+
+final class LyricsPopupController {
+    static let shared = LyricsPopupController()
+    private var panel: NSPanel?
+
+    func toggle(snapshot: MusicSnapshot, position: TimeInterval) {
+        if let p = panel, p.isVisible {
+            close()
+        } else {
+            show(snapshot: snapshot, position: position)
+        }
+    }
+
+    func show(snapshot: MusicSnapshot, position: TimeInterval) {
+        LyricsPopupState.shared.snapshot = snapshot
+        LyricsPopupState.shared.currentPosition = position
+        LyricsPopupState.shared.isVisible = true
+
+        if let p = panel {
+            p.orderFrontRegardless()
+            return
+        }
+
+        let contentView = NSHostingView(rootView: LyricsPopupView(onClose: { [weak self] in
+            self?.close()
+        }))
+
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
+            styleMask: [.nonactivatingPanel, .titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.isMovableByWindowBackground = true
+        p.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.96)
+        p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = contentView
+
+        if let screen = NSScreen.main {
+            let frame = screen.visibleFrame
+            let x = frame.midX - 210
+            let y = frame.minY + 80
+            p.setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            p.center()
+        }
+
+        p.orderFrontRegardless()
+        self.panel = p
+    }
+
+    func close() {
+        LyricsPopupState.shared.isVisible = false
+        panel?.orderOut(nil)
+    }
+}
+
+struct LyricsPopupView: View {
+    var onClose: () -> Void
+    @ObservedObject private var state = LyricsPopupState.shared
+    @ObservedObject private var themeManager = PulseThemeManager.shared
+    @ObservedObject private var fontManager = PulseFontManager.shared
+
+    private var accentColor: Color {
+        themeManager.accent(for: .green)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                Group {
+                    if let art = state.snapshot.artwork {
+                        Image(nsImage: art)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        ZStack {
+                            Color.white.opacity(0.08)
+                            Image(systemName: "music.note")
+                                .font(.system(size: 32, weight: .semibold))
+                                .foregroundColor(accentColor)
+                        }
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(accentColor.opacity(0.45), lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 5) {
+                    if state.snapshot.activeApp != .none {
+                        Text(state.snapshot.activeApp.rawValue.uppercased())
+                            .font(fontManager.font(size: 9, bold: true))
+                            .foregroundColor(accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(accentColor.opacity(0.15))
+                            .cornerRadius(4)
+                    }
+
+                    Text(state.snapshot.hasTrack ? state.snapshot.track : "No Active Track")
+                        .font(fontManager.font(size: 15, bold: true))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+
+                    Text(state.snapshot.artist.isEmpty ? "—" : state.snapshot.artist)
+                        .font(fontManager.font(size: 12, bold: false))
+                        .foregroundColor(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(.white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider().background(Color.white.opacity(0.12))
+
+            if state.snapshot.lyricLines.isEmpty {
+                Spacer()
+                Text(state.snapshot.hasTrack ? "No synced lyrics found for this track" : "Play a track to view synced lyrics")
+                    .font(fontManager.font(size: 12, bold: false))
+                    .foregroundColor(.white.opacity(0.45))
+                Spacer()
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            let activeIdx = state.activeLineIndex
+                            ForEach(Array(state.snapshot.lyricLines.enumerated()), id: \.element.id) { idx, line in
+                                let isActive = (idx == activeIdx)
+                                Text(line.text.isEmpty ? "♪" : line.text)
+                                    .font(fontManager.font(size: isActive ? 14 : 12, bold: isActive))
+                                    .foregroundColor(isActive ? accentColor : .white.opacity(idx < (activeIdx ?? 0) ? 0.38 : 0.65))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 2)
+                                    .id(idx)
+                                    .animation(.easeInOut(duration: 0.2), value: activeIdx)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .onChange(of: state.activeLineIndex) { newIdx in
+                        if let idx = newIdx {
+                            withAnimation(.easeInOut(duration: 0.35)) {
+                                proxy.scrollTo(idx, anchor: .center)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if let idx = state.activeLineIndex {
+                            proxy.scrollTo(idx, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 420, height: 340)
+        .background(Color(NSColor(calibratedWhite: 0.08, alpha: 0.96)))
+    }
+}
+
+// MARK: - Touch Bar Music Module View
+
 struct MusicModuleView: View {
     let snapshot: MusicSnapshot
     var onPlayPause: () -> Void
@@ -122,11 +314,16 @@ struct MusicModuleView: View {
     @State private var optimisticPosition: TimeInterval = 0
     @State private var lastSeekDispatchDate: Date = .distantPast
 
+    @State private var optimisticLiked: Bool? = nil
+    @State private var optimisticShuffled: Bool? = nil
+    @State private var optimisticRepeat: MusicRepeatMode? = nil
+
     @AppStorage(MusicService.preferredPlayerDefaultsKey) private var preferredPlayerRaw: String = MusicPreferredPlayer.auto.rawValue
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
+    @ObservedObject private var lyricsPopupState = LyricsPopupState.shared
 
-    private let contentWidth: CGFloat = 176
+    private let contentWidth: CGFloat = 154
     private let smoothTimer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
 
     private var accentColor: Color {
@@ -145,9 +342,26 @@ struct MusicModuleView: View {
         MusicPreferredPlayer(rawValue: preferredPlayerRaw) ?? .auto
     }
 
+    private var effectiveLiked: Bool {
+        optimisticLiked ?? snapshot.isLiked
+    }
+
+    private var effectiveShuffled: Bool {
+        optimisticShuffled ?? snapshot.isShuffled
+    }
+
+    private var effectiveRepeat: MusicRepeatMode {
+        optimisticRepeat ?? snapshot.repeatMode
+    }
+
     private var displayedText: String {
         if !snapshot.hasTrack {
-            return "No active track (Spotify / Music)"
+            switch preferredPlayer {
+            case .spotify: return "Spotify (stopped)"
+            case .appleMusic: return "Apple Music (stopped)"
+            case .yandexMusic: return "Yandex Music (stopped)"
+            case .auto: return "No active track"
+            }
         }
         if preferLyrics, let lyric = snapshot.currentLyric, !lyric.isEmpty {
             return lyric
@@ -166,7 +380,7 @@ struct MusicModuleView: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             // Unified Player Capsule: Artwork + Track/Lyrics + Time + Scrubber
             HStack(spacing: 6) {
                 Group {
@@ -191,7 +405,8 @@ struct MusicModuleView: View {
                 )
                 .onTapGesture {
                     PulseFeedbackService.shared.playTap()
-                    preferLyrics.toggle()
+                    let currentPos = snapshot.duration > 0 ? smoothProgress * snapshot.duration : snapshot.position
+                    LyricsPopupController.shared.toggle(snapshot: snapshot, position: currentPos)
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -259,16 +474,20 @@ struct MusicModuleView: View {
                             onSeek(targetSec)
                         }
                     }
-                    .frame(width: contentWidth + 58, height: 12)
+                    .frame(width: contentWidth + 56, height: 12)
                 }
             }
             .padding(.leading, 3)
-            .padding(.trailing, 7)
+            .padding(.trailing, 6)
             .padding(.vertical, 2)
             .background(Color.white.opacity(0.07))
             .cornerRadius(6)
             .onAppear {
                 syncAnchor(from: snapshot)
+                if lyricsPopupState.isVisible {
+                    lyricsPopupState.snapshot = snapshot
+                    lyricsPopupState.currentPosition = snapshot.position
+                }
             }
             .onChange(of: snapshot.position) { _ in
                 syncAnchor(from: snapshot)
@@ -279,9 +498,31 @@ struct MusicModuleView: View {
                 optimisticPosition = snapshot.position
                 anchorPosition = snapshot.position
                 anchorDate = Date()
+                smoothProgress = snapshot.duration > 0
+                    ? min(1.0, max(0.0, snapshot.position / snapshot.duration))
+                    : 0
+                optimisticLiked = nil
+                optimisticShuffled = nil
+                optimisticRepeat = nil
+                if lyricsPopupState.isVisible {
+                    lyricsPopupState.snapshot = snapshot
+                    lyricsPopupState.currentPosition = snapshot.position
+                }
             }
             .onChange(of: snapshot.isPlaying) { _ in
                 syncAnchor(from: snapshot)
+                if lyricsPopupState.isVisible {
+                    lyricsPopupState.snapshot = snapshot
+                }
+            }
+            .onChange(of: snapshot.isLiked) { newVal in
+                if optimisticLiked == newVal { optimisticLiked = nil }
+            }
+            .onChange(of: snapshot.isShuffled) { newVal in
+                if optimisticShuffled == newVal { optimisticShuffled = nil }
+            }
+            .onChange(of: snapshot.repeatMode) { newVal in
+                if optimisticRepeat == newVal { optimisticRepeat = nil }
             }
             .onReceive(smoothTimer) { now in
                 guard snapshot.duration > 0 else {
@@ -306,6 +547,11 @@ struct MusicModuleView: View {
                 } else {
                     smoothProgress = target
                 }
+
+                if lyricsPopupState.isVisible {
+                    lyricsPopupState.snapshot = snapshot
+                    lyricsPopupState.currentPosition = pos
+                }
             }
 
             // Transport controls
@@ -314,7 +560,7 @@ struct MusicModuleView: View {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.white.opacity(0.9))
-                        .frame(width: 28, height: 24)
+                        .frame(width: 26, height: 24)
                         .background(Color.white.opacity(0.1))
                         .cornerRadius(6)
                 }
@@ -324,7 +570,7 @@ struct MusicModuleView: View {
                     Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.black)
-                        .frame(width: 34, height: 24)
+                        .frame(width: 32, height: 24)
                         .background(accentColor)
                         .cornerRadius(6)
                 }
@@ -334,34 +580,47 @@ struct MusicModuleView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.white.opacity(0.9))
-                        .frame(width: 28, height: 24)
+                        .frame(width: 26, height: 24)
                         .background(Color.white.opacity(0.1))
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
             }
 
-            // Secondary actions: Like, Shuffle, Repeat, Preferred Player
+            // Secondary actions: Like, Shuffle, Repeat, Lyrics Popup, Preferred Player
             HStack(spacing: 3) {
                 Button(action: {
+                    guard snapshot.supportsLike else { return }
                     PulseFeedbackService.shared.playTap()
+                    optimisticLiked = !effectiveLiked
                     if let onToggleLike = onToggleLike {
                         onToggleLike()
                     } else {
-                        MusicService.toggleLike(app: snapshot.activeApp)
+                        MusicService.toggleLike(app: snapshot.activeApp, track: snapshot.track, artist: snapshot.artist)
                     }
                 }) {
-                    Image(systemName: snapshot.isLiked ? "heart.fill" : "heart")
+                    Image(systemName: effectiveLiked ? "heart.fill" : "heart")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(snapshot.isLiked ? .pink : .white.opacity(0.75))
+                        .foregroundColor(
+                            !snapshot.supportsLike
+                                ? .white.opacity(0.25)
+                                : (effectiveLiked ? .pink : .white.opacity(0.75))
+                        )
                         .frame(width: 22, height: 24)
-                        .background(snapshot.isLiked ? Color.pink.opacity(0.18) : Color.white.opacity(0.08))
+                        .background(
+                            !snapshot.supportsLike
+                                ? Color.white.opacity(0.04)
+                                : (effectiveLiked ? Color.pink.opacity(0.18) : Color.white.opacity(0.08))
+                        )
                         .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
+                .disabled(!snapshot.supportsLike)
 
                 Button(action: {
+                    guard snapshot.supportsShuffleRepeat else { return }
                     PulseFeedbackService.shared.playTap()
+                    optimisticShuffled = !effectiveShuffled
                     if let onToggleShuffle = onToggleShuffle {
                         onToggleShuffle()
                     } else {
@@ -370,26 +629,65 @@ struct MusicModuleView: View {
                 }) {
                     Image(systemName: "shuffle")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(snapshot.isShuffled ? accentColor : .white.opacity(0.7))
+                        .foregroundColor(
+                            !snapshot.supportsShuffleRepeat
+                                ? .white.opacity(0.25)
+                                : (effectiveShuffled ? accentColor : .white.opacity(0.7))
+                        )
                         .frame(width: 22, height: 24)
-                        .background(snapshot.isShuffled ? accentColor.opacity(0.18) : Color.white.opacity(0.08))
+                        .background(
+                            !snapshot.supportsShuffleRepeat
+                                ? Color.white.opacity(0.04)
+                                : (effectiveShuffled ? accentColor.opacity(0.18) : Color.white.opacity(0.08))
+                        )
                         .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
+                .disabled(!snapshot.supportsShuffleRepeat)
 
                 Button(action: {
+                    guard snapshot.supportsShuffleRepeat else { return }
                     PulseFeedbackService.shared.playTap()
+                    switch effectiveRepeat {
+                    case .off: optimisticRepeat = .all
+                    case .all: optimisticRepeat = snapshot.activeApp == .appleMusic ? .one : .off
+                    case .one: optimisticRepeat = .off
+                    }
                     if let onToggleRepeat = onToggleRepeat {
                         onToggleRepeat()
                     } else {
                         MusicService.toggleRepeat(app: snapshot.activeApp)
                     }
                 }) {
-                    Image(systemName: snapshot.repeatMode == .one ? "repeat.1" : "repeat")
+                    Image(systemName: effectiveRepeat == .one ? "repeat.1" : "repeat")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(snapshot.repeatMode != .off ? accentColor : .white.opacity(0.7))
+                        .foregroundColor(
+                            !snapshot.supportsShuffleRepeat
+                                ? .white.opacity(0.25)
+                                : (effectiveRepeat != .off ? accentColor : .white.opacity(0.7))
+                        )
                         .frame(width: 22, height: 24)
-                        .background(snapshot.repeatMode != .off ? accentColor.opacity(0.18) : Color.white.opacity(0.08))
+                        .background(
+                            !snapshot.supportsShuffleRepeat
+                                ? Color.white.opacity(0.04)
+                                : (effectiveRepeat != .off ? accentColor.opacity(0.18) : Color.white.opacity(0.08))
+                        )
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+                .disabled(!snapshot.supportsShuffleRepeat)
+
+                Button(action: {
+                    PulseFeedbackService.shared.playTap()
+                    let currentPos = snapshot.duration > 0 ? smoothProgress * snapshot.duration : snapshot.position
+                    LyricsPopupController.shared.toggle(snapshot: snapshot, position: currentPos)
+                }) {
+                    Text("LYR")
+                        .font(fontManager.font(size: 8, bold: true))
+                        .foregroundColor(lyricsPopupState.isVisible ? .black : .white.opacity(0.8))
+                        .padding(.horizontal, 4)
+                        .frame(height: 24)
+                        .background(lyricsPopupState.isVisible ? accentColor : Color.white.opacity(0.08))
                         .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
@@ -397,7 +695,9 @@ struct MusicModuleView: View {
                 if snapshot.hasMultiplePlayers || preferredPlayer != .auto {
                     Button(action: {
                         PulseFeedbackService.shared.playTap()
-                        preferredPlayerRaw = preferredPlayer.next.rawValue
+                        let next = preferredPlayer.next
+                        preferredPlayerRaw = next.rawValue
+                        MusicService.preferredPlayer = next
                     }) {
                         Text(preferredPlayer.label)
                             .font(fontManager.font(size: 8, bold: true))

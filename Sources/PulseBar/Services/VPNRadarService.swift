@@ -24,12 +24,41 @@ struct VPNSnapshot {
     }
 }
 
-final class VPNRadarService {
+final class VPNRadarService: ObservableObject {
+    static let vpnDropAlertDefaultsKey = "pulsebar.vpnDropAlertEnabled"
+    static weak var sharedInstance: VPNRadarService?
+
+    @Published var isVPNAlertActive: Bool = false
+    @Published var isVPNDropAlertEnabled: Bool = UserDefaults.standard.bool(forKey: vpnDropAlertDefaultsKey) {
+        didSet {
+            UserDefaults.standard.set(isVPNDropAlertEnabled, forKey: Self.vpnDropAlertDefaultsKey)
+            isVPNAlertActive = isVPNDropAlertEnabled && !lastKnownVPNActive
+        }
+    }
+
     private let queue = DispatchQueue(label: "com.pulsebar.vpn", qos: .utility)
     private let lock = NSLock()
     private var lastIPFetch: Date = .distantPast
     private var lastInterfaceState: Bool? = nil
+    private var lastKnownVPNActive: Bool = false
     private var cachedSnapshot = VPNSnapshot()
+
+    init() {
+        Self.sharedInstance = self
+    }
+
+    func toggleVPNDropAlert() {
+        isVPNDropAlertEnabled.toggle()
+    }
+
+    func setVPNDropAlertEnabled(_ enabled: Bool) {
+        isVPNDropAlertEnabled = enabled
+    }
+
+    private func updateAlertState(isVPNActive: Bool) {
+        lastKnownVPNActive = isVPNActive
+        isVPNAlertActive = isVPNDropAlertEnabled && !isVPNActive
+    }
 
     func fetchSnapshot(forceRefresh: Bool = false, completion: @escaping (VPNSnapshot) -> Void) {
         queue.async { [weak self] in
@@ -65,11 +94,13 @@ final class VPNRadarService {
                     let updated = self.cachedSnapshot
                     self.lock.unlock()
                     DispatchQueue.main.async {
+                        self.updateAlertState(isVPNActive: updated.isVPNActive)
                         completion(updated)
                     }
                 }
             } else {
                 DispatchQueue.main.async {
+                    self.updateAlertState(isVPNActive: currentSnap.isVPNActive)
                     completion(currentSnap)
                 }
             }

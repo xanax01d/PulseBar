@@ -16,6 +16,14 @@ struct SystemHUDSnapshot {
     var swapTotalGB: Double = 0
     var topProcessName: String = ""
     var topProcessCPU: Double = 0
+    var batteryVoltageV: Double = 0
+    var batteryAmperageA: Double = 0
+    var batteryWatts: Double = 0
+    var adapterWatts: Double = 0
+    var externalConnected: Bool = false
+    var fan1RPM: Int = -1
+    var fan2RPM: Int = -1
+    var cpuTempCelsius: Double = 0
 }
 
 final class SystemHUDService {
@@ -25,6 +33,8 @@ final class SystemHUDService {
     private var history: [Double] = Array(repeating: 0, count: 24)
     private var lastTopProcTime: Date = .distantPast
     private var cachedTopProc: (name: String, cpu: Double) = ("", 0)
+    private var lastPowerSampleTime: Date = .distantPast
+    private var cachedPowerTelemetry: (voltageV: Double, amperageA: Double, watts: Double, adapterWatts: Double, external: Bool, fan1: Int, fan2: Int, cpuTemp: Double) = (0, 0, 0, 0, false, -1, -1, 0)
 
     func sample() -> SystemHUDSnapshot {
         var snap = SystemHUDSnapshot()
@@ -56,6 +66,16 @@ final class SystemHUDService {
         let topProc = readTopProcessCached()
         snap.topProcessName = topProc.name
         snap.topProcessCPU = topProc.cpu
+
+        let pwr = readPowerTelemetryCached()
+        snap.batteryVoltageV = pwr.voltageV
+        snap.batteryAmperageA = pwr.amperageA
+        snap.batteryWatts = pwr.watts
+        snap.adapterWatts = pwr.adapterWatts
+        snap.externalConnected = pwr.external
+        snap.fan1RPM = pwr.fan1
+        snap.fan2RPM = pwr.fan2
+        snap.cpuTempCelsius = pwr.cpuTemp
 
         return snap
     }
@@ -248,5 +268,75 @@ final class SystemHUDService {
             return cachedTopProc
         }
         return cachedTopProc
+    }
+
+    private func readPowerTelemetryCached() -> (voltageV: Double, amperageA: Double, watts: Double, adapterWatts: Double, external: Bool, fan1: Int, fan2: Int, cpuTemp: Double) {
+        let now = Date()
+        if now.timeIntervalSince(lastPowerSampleTime) < 5.0 {
+            return cachedPowerTelemetry
+        }
+        lastPowerSampleTime = now
+
+        let hw = PulseHardwareSensors.readSnapshot()
+        var voltageV: Double = 0
+        var amperageA: Double = 0
+        var adapterWatts = hw.adapterWatts
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
+        proc.arguments = ["-rn", "AppleSmartBattery"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+
+        if (try? proc.run()) != nil {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            if let text = String(data: data, encoding: .utf8) {
+                for line in text.components(separatedBy: .newlines) {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.contains("\"Voltage\" ="), let mv = Self.extractSignedInt(trimmed, key: "\"Voltage\" =") {
+                        voltageV = Double(mv) / 1000.0
+                    } else if trimmed.contains("\"InstantAmperage\" ="), let ma = Self.extractSignedInt(trimmed, key: "\"InstantAmperage\" =") {
+                        amperageA = Double(ma) / 1000.0
+                    } else if amperageA == 0 && trimmed.contains("\"Amperage\" ="), let ma = Self.extractSignedInt(trimmed, key: "\"Amperage\" =") {
+                        amperageA = Double(ma) / 1000.0
+                    } else if adapterWatts <= 0 && trimmed.contains("\"AdapterDetails\""),
+                              let w = Self.extractInlineInt(trimmed, key: "\"Watts\"=") {
+                        adapterWatts = Double(w)
+                    }
+                }
+            }
+        }
+
+        let computedWatts = abs(hw.batteryWatts) > 0.05 ? hw.batteryWatts : (voltageV * amperageA)
+        cachedPowerTelemetry = (
+            voltageV,
+            amperageA,
+            computedWatts,
+            adapterWatts,
+            hw.externalConnected,
+            Int(hw.fan1RPM),
+            Int(hw.fan2RPM),
+            hw.cpuTempCelsius
+        )
+        return cachedPowerTelemetry
+    }
+
+    private static func extractSignedInt(_ line: String, key: String) -> Int? {
+        guard line.contains(key), let eqIdx = line.lastIndex(of: "=") else { return nil }
+        let raw = line[line.index(after: eqIdx)...].trimmingCharacters(in: .whitespaces)
+        if let signed = Int(raw) { return signed }
+        if let unsigned = UInt64(raw) {
+            return Int(truncatingIfNeeded: Int64(bitPattern: unsigned))
+        }
+        return nil
+    }
+
+    private static func extractInlineInt(_ line: String, key: String) -> Int? {
+        guard let range = line.range(of: key) else { return nil }
+        let tail = line[range.upperBound...]
+        let digits = tail.prefix { $0.isNumber || $0 == "-" }
+        return Int(digits)
     }
 }
