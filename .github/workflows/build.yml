@@ -19,27 +19,39 @@ jobs:
           sw_vers
           swiftc --version
 
-      - name: Build PulseBar.app
+      - name: Build PulseBar (Intel x86_64)
         run: |
           chmod +x scripts/build_app.sh
-          ./scripts/build_app.sh
+          TARGET_ARCH=x86_64 ./scripts/build_app.sh
+          (cd build && ditto -c -k --sequesterRsrc --keepParent PulseBar.app PulseBar-macOS-Intel.app.zip)
+          mv build/PulseBar-macOS-Intel.app.zip .
 
-      - name: Package PulseBar.app.zip
+      - name: Build PulseBar (Universal Intel + Apple Silicon)
         run: |
-          cd build
-          ditto -c -k --sequesterRsrc --keepParent PulseBar.app PulseBar.app.zip
-          ls -lh PulseBar.app.zip
+          TARGET_ARCH=universal ./scripts/build_app.sh
+          (cd build && ditto -c -k --sequesterRsrc --keepParent PulseBar.app PulseBar-macOS-Universal.app.zip)
+          mv build/PulseBar-macOS-Universal.app.zip .
+          ls -lh PulseBar-macOS-*.app.zip
 
-      - name: Upload build artifact
+      - name: Upload Intel artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PulseBar-macOS
-          path: build/PulseBar.app.zip
+          name: PulseBar-macOS-Intel
+          path: PulseBar-macOS-Intel.app.zip
+          retention-days: 14
+
+      - name: Upload Universal artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseBar-macOS-Universal
+          path: PulseBar-macOS-Universal.app.zip
           retention-days: 14
 
       - name: Create GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/PulseBar.app.zip
+          files: |
+            PulseBar-macOS-Intel.app.zip
+            PulseBar-macOS-Universal.app.zip
           generate_release_notes: true
