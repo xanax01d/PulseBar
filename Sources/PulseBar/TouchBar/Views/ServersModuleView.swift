@@ -4,11 +4,26 @@ import SwiftUI
 struct ServersModuleView: View {
     let servers: [ServerStatus]
     var onRefresh: () -> Void
+    var prodContextLabel: String? = nil
 
     @State private var copiedServerID: String? = nil
 
     var body: some View {
         HStack(spacing: 6) {
+            if let prodLabel = prodContextLabel, !prodLabel.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text(prodLabel)
+                        .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(Color.red)
+                .cornerRadius(5)
+                .fixedSize()
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(servers) { srv in

@@ -27,8 +27,11 @@ final class ServerMonitorService: ObservableObject {
 
     @Published var hasDownServer: Bool = false
     @Published var downServerSummary: String? = nil
+    @Published var isProdGuardActive: Bool = false
+    @Published var prodContextLabel: String? = nil
 
     private let queue = DispatchQueue(label: "com.pulsebar.servers", qos: .utility)
+    private let prodGuardQueue = DispatchQueue(label: "com.pulsebar.prodguard", qos: .utility)
     private let cacheLock = NSLock()
     private var lastCheck: Date = .distantPast
     private var cachedStatuses: [ServerStatus] = []
@@ -38,6 +41,7 @@ final class ServerMonitorService: ObservableObject {
     }
 
     func fetchStatuses(force: Bool = false, completion: @escaping ([ServerStatus]) -> Void) {
+        checkProdGuard()
         queue.async { [weak self] in
             guard let self = self else { return }
             let now = Date()
@@ -210,5 +214,112 @@ final class ServerMonitorService: ObservableObject {
         cacheLock.lock()
         lastCheck = .distantPast
         cacheLock.unlock()
+    }
+
+    func checkProdGuard() {
+        prodGuardQueue.async { [weak self] in
+            guard let self = self else { return }
+            var detectedLabel: String? = nil
+
+            if let kubectl = Self.firstExecutable(in: [
+                "/opt/homebrew/bin/kubectl",
+                "/usr/local/bin/kubectl",
+                "/usr/bin/kubectl"
+            ]) {
+                let ctx = Self.runShortCommand(executable: kubectl, args: ["config", "current-context"], timeout: 1.5)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if Self.matchesProdToken(ctx, includeLive: true) {
+                    detectedLabel = "PROD: k8s"
+                }
+            }
+
+            if detectedLabel == nil,
+               let docker = Self.firstExecutable(in: [
+                   "/opt/homebrew/bin/docker",
+                   "/usr/local/bin/docker",
+                   "/Applications/Docker.app/Contents/Resources/bin/docker",
+                   "/usr/bin/docker"
+               ]) {
+                let ctx = Self.runShortCommand(executable: docker, args: ["context", "show"], timeout: 1.5)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if Self.matchesProdToken(ctx, includeLive: false) {
+                    detectedLabel = "PROD: docker"
+                }
+            }
+
+            if detectedLabel == nil {
+                let psOutput = Self.runShortCommand(executable: "/bin/ps", args: ["-eo", "args"], timeout: 1.5)
+                let entries = self.loadEntries()
+                let prodServerTokens = entries
+                    .filter { Self.matchesProdToken($0.name, includeLive: false) || Self.matchesProdToken($0.host, includeLive: false) }
+                    .map { $0.host.lowercased() }
+
+                let hasProdSSH = psOutput
+                    .split(separator: "\n", omittingEmptySubsequences: true)
+                    .contains { rawLine in
+                        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard line.hasPrefix("ssh ") || line.contains("/ssh ") else { return false }
+                        if Self.matchesProdToken(line, includeLive: false) {
+                            return true
+                        }
+                        return prodServerTokens.contains { !($0.isEmpty) && line.contains($0) }
+                    }
+
+                if hasProdSSH {
+                    detectedLabel = "PROD: ssh"
+                }
+            }
+
+            DispatchQueue.main.async {
+                self.isProdGuardActive = (detectedLabel != nil)
+                self.prodContextLabel = detectedLabel
+            }
+        }
+    }
+
+    private static func firstExecutable(in paths: [String]) -> String? {
+        paths.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    private static func matchesProdToken(_ text: String, includeLive: Bool) -> Bool {
+        let lower = text.lowercased()
+        guard !lower.isEmpty else { return false }
+        let pattern = includeLive
+            ? #"(^|[^a-z0-9])(prod|prd|production|live)([^a-z0-9]|$)"#
+            : #"(^|[^a-z0-9])(prod|prd|production)([^a-z0-9]|$)"#
+        return lower.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func runShortCommand(executable: String, args: [String], timeout: TimeInterval) -> String {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+
+        do {
+            try proc.run()
+        } catch {
+            return ""
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var outData = Data()
+        DispatchQueue.global(qos: .utility).async {
+            outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            sem.signal()
+        }
+
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            if proc.isRunning {
+                proc.terminate()
+            }
+            return ""
+        }
+
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return "" }
+        return String(data: outData, encoding: .utf8) ?? ""
     }
 }

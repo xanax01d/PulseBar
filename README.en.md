@@ -57,7 +57,7 @@ Keep-awake timer presets (`15m`, `30m`, `60m`, `90m`), live mic/camera privacy d
 
 #### `VIS` — Spectrum & RTA Studio
 System-wide audio analyzer via **CoreAudio Process Tap** (no virtual audio driver required):
-- **Visualizers:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`, `FERRO` (ferrofluid), `LASER`, `HORZN` (synthwave horizon), `VU` (vintage analog needle meters) + optional `CRT / Glitch` overlay (outside RTA)
+- **Visualizers:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`, `FERRO` (ferrofluid), `LASER`, `HORZN` (synthwave horizon), `VU` (vintage analog needle meters), `SCOPE` (CRT Lissajous phase vectorscope) + optional `CRT / Glitch` overlay (outside RTA)
 - **RTA Studio:** 28 ISO 1/3-octave bands (`25 Hz – 16 kHz`), Blackman FFT window, Parseval zero-scalloping calibration, and zero-latency bypass in RTA mode
 - **Broadcast standards & units:** `dBFS`, `LUFS`, `LKFS`, `dBu`, `dBV` with EBU R128 / EBU R68 / DIN 45406 scales and customizable clip threshold line
 
@@ -100,12 +100,18 @@ Separate `L · R · Case` battery levels (with <15% low-battery alerts) and one-
 Automatically morphs based on the frontmost application (browsers, terminals, IDEs, Finder, etc.) with one-tap shortcuts.
 ![APP](docs/screenshots/APP.png)
 
-#### `GIT` — Git Repo Strip
-Shows active repository, branch, dirty count, and quick `Pull`, `Fetch`, and `Stash` actions.
+#### `GIT` — Full Git Controller & `Main Guard`
+Shows repository, branch, live diff (`+N/-M`), stale-commit reminder, horizontal commit timeline scrubber (`LOG`) with diff popup, Quick `Commit` / `Amend`, branch & stash manager, conflict alert, and **`Main Guard`** (double-tap confirmation before pushing to `main`/`master`).
 ![GIT](docs/screenshots/GIT.png)
 
-#### `SRV` — Server Ping & SSH Launcher
-Live latency monitoring (`ms`) for configured servers with quick refresh and SSH launch.
+#### `DOCK` — Docker Container Strip
+Live `docker ps` container strip with status indicators, one-tap `Restart` / `Start` / `Stop`, and log viewer popup.
+
+#### `MIDI` — CoreMIDI Ribbon Controller
+Virtual `PulseBar Ribbon` CoreMIDI source for Logic, Ableton, FL Studio, and OBS with `CC74`, `ModWheel`, `Pitch Bend`, and pentatonic note ribbon modes.
+
+#### `SRV` — Server Ping, SSH & `Prod Guard`
+Live latency monitoring (`ms`), one-tap SSH launch, and a persistent red **`PROD`** badge whenever `kubectl` / `docker` / SSH targets a production environment.
 ![SRV](docs/screenshots/SRV.png)
 
 #### `VPN` — VPN Status & Quick Check
@@ -179,8 +185,11 @@ Interactive Touch Bar arena with tap shockwaves and 3 switchable modes:
 - **BALL** — Stickman soccer with headers, lob arcs, and cannon shots:
 ![STCK BALL](docs/screenshots/STCK_BALL.png)
 
-#### OLED Screensavers (20 Effects) + Key Spark
-- **20 Screensavers** (idle or double-tap the clock): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, `RTA Studio`, `Always-On Clock`, `Matrix Code`, `Auto-Shuffle` (60s cycle), `Warp Drive`, `DVD Bounce`, `Fireflies` (touch-scatter), `Neon Rain`, `Radar Sweep`, `Night Breath`.
+#### `SAND` — Neon Physics Sandbox
+Real-time 2D cellular automata (`SAND`, `WATER`, `FIRE`, `WALL`) with touch spawning and keyboard subwoofer bounce.
+
+#### OLED Screensavers (27 Effects) + Key Spark
+- **27 Screensavers** (idle or double-tap the clock): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, `RTA Studio`, `Always-On Clock`, `Matrix Code`, `Auto-Shuffle` (60s cycle), `Warp Drive`, `DVD Bounce`, `Fireflies` (touch-scatter), `Neon Rain`, `Radar Sweep`, `Night Breath`, plus **7 classic fractals** (`Dragon Curve`, `Mandelbrot`, `Julia Set`, `Barnsley Fern`, `Sierpinski`, `Koch`, `Hilbert`).
 - **Key Spark**: neon sparks directly above each pressed key.
 - **Weather & Rates:** tap weather to expand a **12-hour hourly forecast**; currency rates auto-refresh daily.
 - **Persistent Alerts:** `SRV!` / `VPN!` status-bar beacon, auto-captured `DL` clipboard pill with bottom progress bar, and thermal/CPU-reactive `LAVA`/`STCK`/`MEME`.

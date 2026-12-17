@@ -20,6 +20,9 @@ enum PulseMode: String, CaseIterable, Identifiable {
     case lava = "LAVA"
     case stick = "STCK"
     case sleep = "SLP"
+    case docker = "DOCK"
+    case midi = "MIDI"
+    case sand = "SAND"
 
     var id: String { rawValue }
 
@@ -43,6 +46,9 @@ enum PulseMode: String, CaseIterable, Identifiable {
         case .lava: return "drop.fill"
         case .stick: return "figure.walk"
         case .sleep: return "moon.zzz"
+        case .docker: return "shippingbox.fill"
+        case .midi: return "pianokeys"
+        case .sand: return "sparkles"
         }
     }
 
@@ -66,6 +72,9 @@ enum PulseMode: String, CaseIterable, Identifiable {
         case .lava: return .pink
         case .stick: return .cyan
         case .sleep: return .indigo
+        case .docker: return .cyan
+        case .midi: return .purple
+        case .sand: return .orange
         }
     }
 }

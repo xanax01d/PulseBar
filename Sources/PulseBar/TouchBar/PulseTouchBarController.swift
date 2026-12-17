@@ -139,6 +139,7 @@ struct PulseMainTouchBarView: View {
     @ObservedObject var downloader: VideoDownloaderService
     @ObservedObject var serverMonitor: ServerMonitorService
     @ObservedObject var vpnService: VPNRadarService
+    @ObservedObject var dockerService: DockerMonitorService
     @ObservedObject private var fontManager = PulseFontManager.shared
     @ObservedObject private var themeManager = PulseThemeManager.shared
     var onModeSelected: (PulseMode) -> Void
@@ -371,7 +372,11 @@ struct PulseMainTouchBarView: View {
                         case .vpn:
                             VPNModuleView(snapshot: state.vpnSnapshot, onRefresh: onVPNRefresh, onToggleVPN: onVPNToggle)
                         case .servers:
-                            ServersModuleView(servers: state.serverStatuses, onRefresh: onServersRefresh)
+                            ServersModuleView(
+                                servers: state.serverStatuses,
+                                onRefresh: onServersRefresh,
+                                prodContextLabel: serverMonitor.prodContextLabel
+                            )
                         case .notifications:
                             NotificationsModuleView(
                                 badges: sleepPrivacy.isPrivacyMode ? [] : state.notificationBadges,
@@ -421,6 +426,12 @@ struct PulseMainTouchBarView: View {
                             StickmanFightView()
                         case .sleep:
                             SleepPrivacyModuleView(service: sleepPrivacy)
+                        case .docker:
+                            DockerModuleView(service: dockerService)
+                        case .midi:
+                            MidiRibbonView(midi: MidiRibbonService.shared)
+                        case .sand:
+                            NeonSandView(pet: cyberPet)
                         }
                     }
                 }
@@ -459,6 +470,28 @@ struct PulseMainTouchBarView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .fixedSize()
+                }
+
+                // Persistent Prod Guard Badge
+                if serverMonitor.isProdGuardActive {
+                    Button(action: {
+                        PulseFeedbackService.shared.playTap()
+                        onModeSelected(.servers)
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(serverMonitor.prodContextLabel ?? "PROD")
+                                .font(fontManager.font(size: 8.5, bold: true))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 4)
+                        .background(Color.red.opacity(0.85))
+                        .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
                     .fixedSize()
                 }
 
@@ -608,6 +641,7 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
     private let sleepPrivacyService = SleepAndPrivacyService()
     private let cyberPetService = CyberPetService()
     private let gitService = GitModuleService()
+    private let dockerService = DockerMonitorService()
 
     private var timer: Timer?
     private var appObserver: NSObjectProtocol?
@@ -872,13 +906,16 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
         }
 
         let keySparkOn = UserDefaults.standard.bool(forKey: "pulsebar.keySpark")
-        if ((context.currentMode == .pet || context.currentMode == .meme) || keySparkOn) && !state.isIdleSaverActive {
+        if ((context.currentMode == .pet || context.currentMode == .meme || context.currentMode == .sand) || keySparkOn) && !state.isIdleSaverActive {
             cyberPetService.startMonitoring()
         } else {
             cyberPetService.stopMonitoring()
         }
 
         backgroundTickCount += 1
+        if backgroundTickCount % 4 == 0 {
+            serverService.checkProdGuard()
+        }
         if backgroundTickCount % 2 == 0 {
             downloaderService.checkClipboard()
             let duckOn = UserDefaults.standard.bool(forKey: AudioMixerService.voiceDuckingDefaultsKey)
@@ -968,8 +1005,10 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
             }
         case .lava, .stick:
             break
-        case .sleep:
+        case .sleep, .midi, .sand:
             break
+        case .docker:
+            dockerService.refresh()
         }
 
         if context.currentMode != .power && context.currentMode != .meme {
@@ -1006,6 +1045,7 @@ final class PulseTouchBarController: NSObject, NSTouchBarDelegate {
                 downloader: downloaderService,
                 serverMonitor: serverService,
                 vpnService: vpnService,
+                dockerService: dockerService,
                 onModeSelected: { [weak self] mode in
                     PulseFeedbackService.shared.playTap()
                     self?.context.selectManualMode(mode)

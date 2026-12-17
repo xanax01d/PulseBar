@@ -14,6 +14,7 @@ enum VisualizerStyle: Int, CaseIterable {
     case laserShow = 10
     case synthHorizon = 11
     case vintageVU = 12
+    case lissajousScope = 13
 
     var title: String {
         switch self {
@@ -30,6 +31,7 @@ enum VisualizerStyle: Int, CaseIterable {
         case .laserShow: return "LASER"
         case .synthHorizon: return "HORZN"
         case .vintageVU: return "VU"
+        case .lissajousScope: return "SCOPE"
         }
     }
 }
@@ -55,6 +57,13 @@ enum ScreensaverEffect: String, CaseIterable, Codable {
     case neonRain = "Neon Rain"
     case radarSweep = "Radar Sweep"
     case nightBreath = "Night Breath"
+    case fractalDragon = "Fractal: Dragon Curve"
+    case fractalMandelbrot = "Fractal: Mandelbrot"
+    case fractalJulia = "Fractal: Julia Set"
+    case fractalFern = "Fractal: Barnsley Fern"
+    case fractalSierpinski = "Fractal: Sierpinski"
+    case fractalKoch = "Fractal: Koch"
+    case fractalHilbert = "Fractal: Hilbert"
 }
 
 private final class VUMeterBallistics: ObservableObject {
@@ -150,6 +159,8 @@ struct NeonVisualizerCanvas: View {
                         let effR = rightLevel > 0.005 ? rightLevel : peakLevel
                         vuBallistics.step(now: t, targetL: effL, targetR: effR, clip: clipDetected)
                         drawVintageVU(context: &context, size: size, time: t)
+                    case .lissajousScope:
+                        drawLissajousScope(context: &context, size: size, time: t)
                     }
 
                     if crtEnabled && style != .rtaMeter {
@@ -693,6 +704,70 @@ struct NeonVisualizerCanvas: View {
         }
     }
 
+    private func drawLissajousScope(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let midX = size.width / 2
+        let midY = size.height / 2
+        let phosphorGreen = themedColor(Color(red: 0.16, green: 1.0, blue: 0.48))
+        let phosphorCyan = themedColor(.cyan)
+
+        // Subtle CRT phosphor crosshair & 45° stereo axes
+        var grid = Path()
+        grid.move(to: CGPoint(x: 0, y: midY))
+        grid.addLine(to: CGPoint(x: size.width, y: midY))
+        grid.move(to: CGPoint(x: midX, y: 0))
+        grid.addLine(to: CGPoint(x: midX, y: size.height))
+        let diagSpan = min(size.width * 0.18, size.height * 0.48)
+        grid.move(to: CGPoint(x: midX - diagSpan, y: midY - diagSpan))
+        grid.addLine(to: CGPoint(x: midX + diagSpan, y: midY + diagSpan))
+        grid.move(to: CGPoint(x: midX - diagSpan, y: midY + diagSpan))
+        grid.addLine(to: CGPoint(x: midX + diagSpan, y: midY - diagSpan))
+        context.stroke(grid, with: .color(phosphorGreen.opacity(0.16)), lineWidth: 0.7)
+
+        let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
+        let mids = Double(bands.dropFirst(8).prefix(10).reduce(0, +) / 10.0)
+        let highs = Double(bands.suffix(8).reduce(0, +) / 8.0)
+        let effL = Double(leftLevel > 0.004 ? leftLevel : peakLevel)
+        let effR = Double(rightLevel > 0.004 ? rightLevel : peakLevel)
+        let ampL = max(0.14, min(1.0, effL * 1.15 + bass * 0.35))
+        let ampR = max(0.14, min(1.0, effR * 1.15 + mids * 0.35))
+
+        let scaleX = size.width * 0.44
+        let scaleY = size.height * 0.44
+        let samples = 96
+
+        // Decaying CRT phosphor trails
+        for trail in (0..<4).reversed() {
+            let decay = pow(0.48, Double(trail))
+            let tTrail = time - Double(trail) * 0.028
+            var path = Path()
+
+            for i in 0...samples {
+                let u = Double(i) / Double(samples) * .pi * 2.0
+                let bandVal = Double(bands[i % max(1, bands.count)])
+                let lSig = sin(u * 2.0 + tTrail * 5.2) * ampL
+                    + 0.35 * sin(u * 5.0 - tTrail * 3.1 + highs * 2.0) * (0.3 + bandVal)
+                let rSig = cos(u * 3.0 + tTrail * 4.4 + 0.65) * ampR
+                    + 0.35 * cos(u * 7.0 + tTrail * 2.6 + bass * 2.5) * (0.3 + bandVal)
+
+                // Rotate (L, R) by 45 degrees into Mid / Side XY vectorscope coordinates
+                let side = (lSig - rSig) * 0.7071
+                let mid = (lSig + rSig) * 0.7071
+                let px = midX + CGFloat(side) * scaleX
+                let py = midY - CGFloat(mid) * scaleY
+
+                if i == 0 {
+                    path.move(to: CGPoint(x: px, y: py))
+                } else {
+                    path.addLine(to: CGPoint(x: px, y: py))
+                }
+            }
+
+            let beamColor = trail == 0 ? phosphorGreen : phosphorCyan
+            context.stroke(path, with: .color(beamColor.opacity(0.22 * decay)), lineWidth: 3.4)
+            context.stroke(path, with: .color(beamColor.opacity(0.95 * decay)), lineWidth: trail == 0 ? 1.35 : 0.95)
+        }
+    }
+
     private func drawCRTPostEffect(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
         // Horizontal CRT scanlines
         var y: CGFloat = 1
@@ -819,6 +894,7 @@ struct ScreensaverEffectsCanvas: View {
     @ObservedObject private var themeManager = PulseThemeManager.shared
     @StateObject private var dvdState = DVDSaverState()
     @StateObject private var fireflyState = FireflySaverState()
+    @StateObject private var fractalCache = FractalBitmapCache()
     @AppStorage("pulsebar.rta.unit") private var unitRaw: Int = RTAUnit.dbfs.rawValue
     @AppStorage("pulsebar.rta.scaleId") private var scaleId: String = ""
     @AppStorage("pulsebar.rta.clipDb") private var clipOffsetDb: Double = -6.0
@@ -840,7 +916,9 @@ struct ScreensaverEffectsCanvas: View {
         guard effect == .autoShuffle else { return effect }
         let pool: [ScreensaverEffect] = [
             .plasmaWave, .neonSpectrum, .matrixCode, .warpDrive, .aurora,
-            .dnaHelix, .firefly, .neonRain, .radarSweep, .dvdBounce, .kittScanner, .pulseECG
+            .dnaHelix, .firefly, .neonRain, .radarSweep, .dvdBounce, .kittScanner, .pulseECG,
+            .fractalDragon, .fractalMandelbrot, .fractalJulia, .fractalFern,
+            .fractalSierpinski, .fractalKoch, .fractalHilbert
         ]
         let slot = Int(Date.timeIntervalSinceReferenceDate / 60.0) % pool.count
         return pool[slot]
@@ -963,6 +1041,55 @@ struct ScreensaverEffectsCanvas: View {
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 Canvas { context, size in
                     drawNightBreath(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalDragon:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalDragon(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalMandelbrot:
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalMandelbrot(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalJulia:
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalJulia(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalFern:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalFern(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalSierpinski:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalSierpinski(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalKoch:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalKoch(context: &context, size: size, time: t)
+                }
+            }
+        case .fractalHilbert:
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    drawFractalHilbert(context: &context, size: size, time: t)
                 }
             }
         }
@@ -1225,6 +1352,415 @@ struct ScreensaverEffectsCanvas: View {
         context.fill(
             Path(roundedRect: CGRect(x: x, y: y, width: span, height: 2.0), cornerRadius: 1.0),
             with: .color(col.opacity(0.22 + 0.55 * breath))
+        )
+    }
+
+    // MARK: - Famous Fractals
+
+    private func drawFractalDragon(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let order = 9
+        let unfold = 0.5 + 0.5 * sin(time * 0.55)
+        let foldAngle = CGFloat(.pi / 2.0 * (0.25 + 0.75 * unfold))
+
+        var points: [CGPoint] = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0)]
+        for _ in 0..<order {
+            var next: [CGPoint] = [points[0]]
+            next.reserveCapacity(points.count * 2)
+            let cosA = cos(foldAngle)
+            let sinA = sin(foldAngle)
+            for i in 0..<(points.count - 1) {
+                let a = points[i]
+                let b = points[i + 1]
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let sign: CGFloat = (i % 2 == 0) ? 1.0 : -1.0
+                let mid = CGPoint(
+                    x: a.x + (dx * 0.5 - sign * dy * 0.5 * sinA),
+                    y: a.y + (dy * 0.5 + sign * dx * 0.5 * cosA)
+                )
+                next.append(mid)
+                next.append(b)
+            }
+            points = next
+        }
+
+        let path = normalizedPath(points: points, in: size, padding: 3)
+        let grad = Gradient(colors: [themedColor(.cyan), themedColor(.purple), themedColor(.pink)])
+        let shading = GraphicsContext.Shading.linearGradient(
+            grad,
+            startPoint: .zero,
+            endPoint: CGPoint(x: size.width, y: 0)
+        )
+        context.stroke(path, with: shading, lineWidth: 1.25)
+    }
+
+    private func drawFractalMandelbrot(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        if let cgImg = fractalCache.mandelbrotFrame(time: time) {
+            context.draw(Image(decorative: cgImg, scale: 1.0), in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private func drawFractalJulia(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let bass = Double(bands.prefix(6).reduce(0, +) / 6.0)
+        if let cgImg = fractalCache.juliaFrame(time: time, bass: bass) {
+            context.draw(Image(decorative: cgImg, scale: 1.0), in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private func drawFractalFern(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let points = fractalCache.barnsleyFernPoints
+        let sway = sin(time * 1.4) * 0.08 + Double(peakLevel) * 0.12
+        let col = themedColor(.mint)
+        let tipCol = themedColor(.cyan)
+
+        for (idx, pt) in points.enumerated() {
+            // Rotate fern horizontally across the Touch Bar (y in 0...10 -> x, x in -2.5...2.8 -> y)
+            let normX = CGFloat(pt.y / 10.2)
+            let bend = CGFloat(sway) * normX * normX
+            let normY = CGFloat((pt.x + 2.5) / 5.3) + bend
+            let px = 6 + normX * (size.width - 12)
+            let py = max(1, min(size.height - 2, normY * (size.height - 2) + 1))
+            let c = (idx % 5 == 0) ? tipCol : col
+            context.fill(Path(CGRect(x: px, y: py, width: 1.4, height: 1.4)), with: .color(c.opacity(0.85)))
+        }
+    }
+
+    private func drawFractalSierpinski(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let tileCount = 4
+        let tileW = size.width / CGFloat(tileCount)
+        let h = size.height - 4
+        let pulse = 0.55 + 0.45 * sin(time * 2.0)
+
+        func addSierpinski(path: inout Path, p1: CGPoint, p2: CGPoint, p3: CGPoint, depth: Int) {
+            if depth == 0 {
+                path.move(to: p1)
+                path.addLine(to: p2)
+                path.addLine(to: p3)
+                path.closeSubpath()
+                return
+            }
+            let m12 = CGPoint(x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5)
+            let m23 = CGPoint(x: (p2.x + p3.x) * 0.5, y: (p2.y + p3.y) * 0.5)
+            let m31 = CGPoint(x: (p3.x + p1.x) * 0.5, y: (p3.y + p1.y) * 0.5)
+            addSierpinski(path: &path, p1: p1, p2: m12, p3: m31, depth: depth - 1)
+            addSierpinski(path: &path, p1: m12, p2: p2, p3: m23, depth: depth - 1)
+            addSierpinski(path: &path, p1: m31, p2: m23, p3: p3, depth: depth - 1)
+        }
+
+        for i in 0..<tileCount {
+            let x0 = CGFloat(i) * tileW + 4
+            let x1 = CGFloat(i + 1) * tileW - 4
+            let xm = (x0 + x1) * 0.5
+            var path = Path()
+            addSierpinski(
+                path: &path,
+                p1: CGPoint(x: xm, y: 2),
+                p2: CGPoint(x: x0, y: 2 + h),
+                p3: CGPoint(x: x1, y: 2 + h),
+                depth: 4
+            )
+            let col = themedColor(i % 2 == 0 ? .pink : .cyan)
+            context.stroke(path, with: .color(col.opacity(0.45 + 0.45 * pulse)), lineWidth: 0.9)
+        }
+    }
+
+    private func drawFractalKoch(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let depth = 4
+        let amp = CGFloat(0.65 + 0.35 * sin(time * 1.1) + Double(peakLevel) * 0.25)
+        var pts: [CGPoint] = [
+            CGPoint(x: 0, y: size.height * 0.72),
+            CGPoint(x: size.width, y: size.height * 0.72)
+        ]
+
+        for _ in 0..<depth {
+            var next: [CGPoint] = [pts[0]]
+            next.reserveCapacity(pts.count * 4)
+            for i in 0..<(pts.count - 1) {
+                let a = pts[i]
+                let b = pts[i + 1]
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let p1 = CGPoint(x: a.x + dx / 3.0, y: a.y + dy / 3.0)
+                let p3 = CGPoint(x: a.x + 2.0 * dx / 3.0, y: a.y + 2.0 * dy / 3.0)
+                let p2 = CGPoint(
+                    x: (a.x + b.x) * 0.5 + (dy * 0.288675 * amp),
+                    y: (a.y + b.y) * 0.5 - (dx * 0.288675 * amp)
+                )
+                next.append(p1)
+                next.append(p2)
+                next.append(p3)
+                next.append(b)
+            }
+            pts = next
+        }
+
+        var path = Path()
+        for (idx, pt) in pts.enumerated() {
+            let clampedY = max(2, min(size.height - 2, pt.y))
+            let p = CGPoint(x: pt.x, y: clampedY)
+            if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        let c1 = themedColor(.cyan)
+        let c2 = themedColor(.white)
+        context.stroke(path, with: .color(c1.opacity(0.32)), lineWidth: 3.0)
+        context.stroke(path, with: .color(c2.opacity(0.92)), lineWidth: 1.1)
+    }
+
+    private func drawFractalHilbert(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let blocks = 6
+        let order = 3
+        let n = 1 << order
+        let totalPerBlock = n * n
+        let blockW = size.width / CGFloat(blocks)
+
+        func hilbertXY(index: Int, order: Int) -> (Int, Int) {
+            var x = 0
+            var y = 0
+            var t = index
+            var s = 1
+            while s < (1 << order) {
+                let rx = 1 & (t / 2)
+                let ry = 1 & (t ^ rx)
+                if ry == 0 {
+                    if rx == 1 {
+                        x = s - 1 - x
+                        y = s - 1 - y
+                    }
+                    let tmp = x
+                    x = y
+                    y = tmp
+                }
+                x += s * rx
+                y += s * ry
+                t /= 4
+                s *= 2
+            }
+            return (x, y)
+        }
+
+        var fullPath = Path()
+        for b in 0..<blocks {
+            let xOff = CGFloat(b) * blockW + 3
+            let usableW = blockW - 6
+            let usableH = size.height - 4
+            for i in 0..<totalPerBlock {
+                let (hx, hy) = hilbertXY(index: i, order: order)
+                let px = xOff + (CGFloat(hx) / CGFloat(n - 1)) * usableW
+                let py = 2 + (CGFloat(hy) / CGFloat(n - 1)) * usableH
+                let pt = CGPoint(x: px, y: py)
+                if b == 0 && i == 0 {
+                    fullPath.move(to: pt)
+                } else {
+                    fullPath.addLine(to: pt)
+                }
+            }
+        }
+
+        let hueShift = (time * 0.12).truncatingRemainder(dividingBy: 1.0)
+        let grad = Gradient(colors: [
+            themedColor(Color(hue: hueShift, saturation: 0.9, brightness: 1.0)),
+            themedColor(Color(hue: (hueShift + 0.35).truncatingRemainder(dividingBy: 1.0), saturation: 0.9, brightness: 1.0))
+        ])
+        let shading = GraphicsContext.Shading.linearGradient(
+            grad,
+            startPoint: .zero,
+            endPoint: CGPoint(x: size.width, y: 0)
+        )
+        context.stroke(fullPath, with: shading, lineWidth: 1.2)
+    }
+
+    private func normalizedPath(points: [CGPoint], in size: CGSize, padding: CGFloat) -> Path {
+        guard let first = points.first else { return Path() }
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for p in points {
+            if p.x < minX { minX = p.x }
+            if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y }
+            if p.y > maxY { maxY = p.y }
+        }
+        let spanX = max(0.0001, maxX - minX)
+        let spanY = max(0.0001, maxY - minY)
+        let targetW = max(1, size.width - padding * 2)
+        let targetH = max(1, size.height - padding * 2)
+
+        var path = Path()
+        for (i, p) in points.enumerated() {
+            let nx = padding + ((p.x - minX) / spanX) * targetW
+            let ny = padding + ((p.y - minY) / spanY) * targetH
+            let pt = CGPoint(x: nx, y: ny)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        return path
+    }
+}
+
+private final class FractalBitmapCache: ObservableObject {
+    let width = 200
+    let height = 16
+
+    private var mandelbrotEscape: [Float]?
+    private var mandelbrotImage: CGImage?
+    private var lastMandelbrotTime: TimeInterval = 0
+
+    private var juliaImage: CGImage?
+    private var lastJuliaTime: TimeInterval = 0
+
+    lazy var barnsleyFernPoints: [CGPoint] = {
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(520)
+        var x = 0.0
+        var y = 0.0
+        var seed: UInt64 = 0x5DEECE66D
+        for i in 0..<560 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let r = Double((seed >> 33) & 0xFFFF) / 65535.0
+            let nx: Double
+            let ny: Double
+            if r < 0.01 {
+                nx = 0.0
+                ny = 0.16 * y
+            } else if r < 0.86 {
+                nx = 0.85 * x + 0.04 * y
+                ny = -0.04 * x + 0.85 * y + 1.6
+            } else if r < 0.93 {
+                nx = 0.20 * x - 0.26 * y
+                ny = 0.23 * x + 0.22 * y + 1.6
+            } else {
+                nx = -0.15 * x + 0.28 * y
+                ny = 0.26 * x + 0.24 * y + 0.44
+            }
+            x = nx
+            y = ny
+            if i >= 20 {
+                pts.append(CGPoint(x: x, y: y))
+            }
+        }
+        return pts
+    }()
+
+    func mandelbrotFrame(time: TimeInterval) -> CGImage? {
+        if mandelbrotImage != nil && (time - lastMandelbrotTime) < (1.0 / 15.0) {
+            return mandelbrotImage
+        }
+        lastMandelbrotTime = time
+
+        if mandelbrotEscape == nil {
+            var esc = [Float](repeating: 0, count: width * height)
+            // Seahorse Valley zoom window
+            let centerX = -0.743643887037151
+            let centerY = 0.13182590420533
+            let scaleX = 0.055
+            let scaleY = 0.0085
+            let maxIter = 42
+
+            for py in 0..<height {
+                let y0 = centerY + (Double(py) / Double(height - 1) - 0.5) * scaleY
+                for px in 0..<width {
+                    let x0 = centerX + (Double(px) / Double(width - 1) - 0.5) * scaleX
+                    var x = 0.0
+                    var y = 0.0
+                    var iter = 0
+                    while x * x + y * y <= 4.0 && iter < maxIter {
+                        let xtemp = x * x - y * y + x0
+                        y = 2.0 * x * y + y0
+                        x = xtemp
+                        iter += 1
+                    }
+                    let val: Float = (iter == maxIter) ? -1.0 : Float(iter) / Float(maxIter)
+                    esc[py * width + px] = val
+                }
+            }
+            mandelbrotEscape = esc
+        }
+
+        guard let esc = mandelbrotEscape else { return nil }
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        let shift = time * 0.35
+
+        for i in 0..<(width * height) {
+            let v = esc[i]
+            let off = i * 4
+            if v < 0 {
+                bytes[off] = 4
+                bytes[off + 1] = 4
+                bytes[off + 2] = 10
+            } else {
+                let (r, g, b) = neonPalette(t: Double(v) * 2.2 + shift)
+                bytes[off] = r
+                bytes[off + 1] = g
+                bytes[off + 2] = b
+            }
+        }
+        mandelbrotImage = makeCGImage(bytes: bytes)
+        return mandelbrotImage
+    }
+
+    func juliaFrame(time: TimeInterval, bass: Double) -> CGImage? {
+        if juliaImage != nil && (time - lastJuliaTime) < (1.0 / 15.0) {
+            return juliaImage
+        }
+        lastJuliaTime = time
+
+        let angle = time * 0.48
+        let cr = -0.72 + 0.11 * cos(angle)
+        let ci = 0.27015 + 0.11 * sin(angle) + bass * 0.04
+        let maxIter = 26
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        let shift = time * 0.25
+
+        for py in 0..<height {
+            let zy0 = (Double(py) / Double(height - 1) - 0.5) * 0.72
+            for px in 0..<width {
+                var zx = (Double(px) / Double(width - 1) - 0.5) * 3.1
+                var zy = zy0
+                var iter = 0
+                while zx * zx + zy * zy <= 4.0 && iter < maxIter {
+                    let xtemp = zx * zx - zy * zy + cr
+                    zy = 2.0 * zx * zy + ci
+                    zx = xtemp
+                    iter += 1
+                }
+                let off = (py * width + px) * 4
+                if iter == maxIter {
+                    bytes[off] = 6
+                    bytes[off + 1] = 4
+                    bytes[off + 2] = 14
+                } else {
+                    let t = Double(iter) / Double(maxIter)
+                    let (r, g, b) = neonPalette(t: t * 1.8 + shift)
+                    bytes[off] = r
+                    bytes[off + 1] = g
+                    bytes[off + 2] = b
+                }
+            }
+        }
+        juliaImage = makeCGImage(bytes: bytes)
+        return juliaImage
+    }
+
+    private func neonPalette(t: Double) -> (UInt8, UInt8, UInt8) {
+        let p = t * 6.2831853
+        let r = UInt8(max(0, min(255, Int((0.5 + 0.5 * sin(p)) * 255))))
+        let g = UInt8(max(0, min(255, Int((0.5 + 0.5 * sin(p + 2.094)) * 255))))
+        let b = UInt8(max(0, min(255, Int((0.5 + 0.5 * sin(p + 4.188)) * 255))))
+        return (r, g, b)
+    }
+
+    private func makeCGImage(bytes: [UInt8]) -> CGImage? {
+        let data = Data(bytes)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
         )
     }
 }

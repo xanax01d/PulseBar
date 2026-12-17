@@ -57,7 +57,7 @@
 
 #### `VIS` — Спектроанализатор и RTA Studio
 Захват системного звука напрямую через **CoreAudio Process Tap** (без BlackHole / Soundflower):
-- **Визуализаторы:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`, `FERRO` (феррожидкость), `LASER` (лазерное шоу), `HORZN` (синтвейв-горизонт), `VU` (винтажные стрелочные индикаторы) + опциональный `CRT / Glitch` оверлей (вне RTA)
+- **Визуализаторы:** `SPEC`, `LED`, `RTA`, `MTRX`, `WAVE`, `DUAL`, `FIRE`, `SONR`, `STAR`, `FERRO` (феррожидкость), `LASER` (лазерное шоу), `HORZN` (синтвейв-горизонт), `VU` (винтажные стрелочные индикаторы), `SCOPE` (ЭЛТ-осциллограф Лиссажу) + опциональный `CRT / Glitch` оверлей (вне RTA)
 - **RTA Studio:** 28 третьоктавных полос по ISO (`25 Гц – 16 кГц`), окно Блэкмана, калибровка по Парсевалю (нулевой scalloping loss) и байпас с нулевой задержкой в режиме RTA
 - **Вещательные стандарты и шкалы:** `dBFS`, `LUFS`, `LKFS`, `dBu`, `dBV`, стандарты EBU R128 / EBU R68 / DIN 45406 и настраиваемая красная линия порога зашкала
 
@@ -100,12 +100,18 @@
 Автоматически подстраивается под активное окно (браузеры, терминалы, IDE, Finder и др.) и выводит быстрые кнопки действий.
 ![APP](docs/screenshots/APP.png)
 
-#### `GIT` — Статус репозитория и быстрые действия
-Показывает текущий репозиторий, ветку, количество изменённых файлов и кнопки `Pull`, `Fetch`, `Stash`.
+#### `GIT` — Полный Git-контроллер и `Main Guard`
+Показывает репозиторий, ветку, diff (`+N/-M`), напоминалку о долгом некоммите, таймлайн-скруббер коммитов (`LOG`) с попапом diff, быстрый `Commit` / `Amend`, менеджер веток и `stash`, индикатор конфликтов и **`Main Guard`** (двойное подтверждение на `Push` в `main`/`master`).
 ![GIT](docs/screenshots/GIT.png)
 
-#### `SRV` — Мониторинг серверов и SSH
-Живой пинг (`ms`) по списку серверов с обновлением и запуском SSH-сессии по тапу.
+#### `DOCK` — Docker-пульт
+Лента локальных контейнеров (`docker ps`) с индикатором статуса, быстрым `Restart` / `Start` / `Stop` и просмотром логов.
+
+#### `MIDI` — CoreMIDI Ribbon Controller
+Виртуальный MIDI-источник `PulseBar Ribbon` для Logic, Ableton, FL Studio и OBS: сенсорная лента для `CC74`, `ModWheel`, `Pitch Bend` и пентатоники нот.
+
+#### `SRV` — Мониторинг серверов, SSH и `Prod Guard`
+Живой пинг (`ms`) по списку серверов, запуск SSH-сессии по тапу и сквозной красный бейдж **`PROD`** при активном прод-контексте `kubectl` / `docker` / SSH.
 ![SRV](docs/screenshots/SRV.png)
 
 #### `VPN` — Статус VPN и внешняя проверка
@@ -179,8 +185,11 @@
 - **BALL** — стикман-футбол с пасами, навесами и пушечными ударами:
 ![STCK BALL](docs/screenshots/STCK_BALL.png)
 
-#### OLED-скринсейверы (20 эффектов) + Key Spark
-- **20 эффектов скринсейвера** (простой или двойной тап по часам): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, `RTA Studio`, `Always-On Clock`, `Matrix Code`, `Auto-Shuffle` (смена каждые 60с), `Warp Drive`, `DVD Bounce`, `Fireflies` (разлетаются от пальца), `Neon Rain`, `Radar Sweep`, `Night Breath`.
+#### `SAND` — Неоновая песочница
+Физика падающих частиц (`SAND`, `WATER`, `FIRE`, `WALL`) с рисованием пальцем и подпрыгиванием песка от нажатий клавиш клавиатуры.
+
+#### OLED-скринсейверы (27 эффектов) + Key Spark
+- **27 эффектов скринсейвера** (простой или двойной тап по часам): `Plasma Wave`, `Neon Spectrum`, `Cyber Rain`, `KITT Scanner`, `Pulse ECG`, `Aurora Borealis`, `DNA Helix`, `Cyber Fire`, `Sonar Sweep`, `Pixel Matrix`, `RTA Studio`, `Always-On Clock`, `Matrix Code`, `Auto-Shuffle` (смена каждые 60с), `Warp Drive`, `DVD Bounce`, `Fireflies` (разлетаются от пальца), `Neon Rain`, `Radar Sweep`, `Night Breath`, а также **7 культовых фракталов** (`Dragon Curve`, `Mandelbrot`, `Julia Set`, `Barnsley Fern`, `Sierpinski`, `Koch`, `Hilbert`).
 - **Key Spark** — неоновые вспышки на полосе ровно над нажатой клавишей.
 - **Погода и курсы:** тап по погоде раскрывает **почасовой прогноз на 12 часов**; курсы валют автоматически обновляются раз в сутки.
 - **Сквозные индикаторы:** маячок тревоги `SRV!` / `VPN!` рядом с часами, автоперехват медиа-ссылок для `DL` с нижней полосой прогресса, и реакция `LAVA`/`STCK`/`MEME` на перегрев и нагрузку CPU.

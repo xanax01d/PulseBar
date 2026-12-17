@@ -60,6 +60,7 @@ swiftc \
     -framework ScreenCaptureKit \
     -framework CoreMedia \
     -framework CoreMediaIO \
+    -framework CoreMIDI \
     -O \
     "${SWIFT_FILES[@]}" \
     "$OBJ_DIR/TouchBarBridge.o" \
