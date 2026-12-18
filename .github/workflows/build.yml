@@ -7,6 +7,9 @@ on:
   pull_request:
     branches: [ main, dev ]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -51,7 +54,7 @@ jobs:
           path: PulseBar-macOS-Universal.app.zip
           retention-days: 14
 
-      - name: Create GitHub Release on tag
+      - name: Publish Release (tag v*)
         if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-15'
         uses: softprops/action-gh-release@v2
         with:
@@ -59,3 +62,27 @@ jobs:
             PulseBar-macOS-Intel.app.zip
             PulseBar-macOS-Universal.app.zip
           generate_release_notes: true
+
+      - name: Publish Latest Release (main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.os == 'macos-15'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: PulseBar Latest (main)
+          prerelease: false
+          files: |
+            PulseBar-macOS-Intel.app.zip
+            PulseBar-macOS-Universal.app.zip
+          generate_release_notes: false
+
+      - name: Publish Dev Pre-Release (dev)
+        if: github.ref == 'refs/heads/dev' && github.event_name == 'push' && matrix.os == 'macos-15'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: dev-latest
+          name: PulseBar Dev Build
+          prerelease: true
+          files: |
+            PulseBar-macOS-Intel.app.zip
+            PulseBar-macOS-Universal.app.zip
+          generate_release_notes: false
