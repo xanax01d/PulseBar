@@ -68,6 +68,7 @@ final class AudioSpectrumService: ObservableObject {
     private var latestRightRms: Float = 0
     private var latestStereoPeak: Float = 0
     private var hasLatchedClip: Bool = false
+    private var lastClipTimestamp: TimeInterval = 0
 
     private let bufferLock = NSLock()
     private var sampleBuffer: [Float] = []
@@ -179,8 +180,18 @@ final class AudioSpectrumService: ObservableObject {
         guard now - lastTime > 0.12 else { return }
 
         let hasPeakHold = peakHoldDb.contains { $0 > -89.5 }
-        guard peakLevel > 0.001 || leftLevel > 0.001 || rightLevel > 0.001 || meterPeakDbFS > -59.5 || momentaryLUFS > -59.5 || shortTermLUFS > -59.5 || hasPeakHold else {
+        guard peakLevel > 0.001 || leftLevel > 0.001 || rightLevel > 0.001 || meterPeakDbFS > -59.5 || momentaryLUFS > -59.5 || shortTermLUFS > -59.5 || hasPeakHold || clipDetected else {
             return
+        }
+
+        bufferLock.lock()
+        if hasLatchedClip && (now - lastClipTimestamp) > 3.0 {
+            hasLatchedClip = false
+        }
+        let nextClip = hasLatchedClip
+        bufferLock.unlock()
+        if clipDetected != nextClip {
+            clipDetected = nextClip
         }
 
         var maxVal: Float = 0
@@ -283,11 +294,14 @@ final class AudioSpectrumService: ObservableObject {
         let rawRmsDb = 20.0 * log10f(max(1e-4, rmsVal))
 
         let didClip = rawPeakDb >= -0.1
+        bufferLock.lock()
         if didClip {
-            bufferLock.lock()
+            lastClipTimestamp = now
             hasLatchedClip = true
-            bufferLock.unlock()
+        } else if hasLatchedClip && (now - lastClipTimestamp) > 3.0 {
+            hasLatchedClip = false
         }
+        bufferLock.unlock()
 
         // Apply Blackman window into preallocated fftRealIn
         vDSP_vmul(fftInputScratch, 1, window, 1, &fftRealIn, 1, vDSP_Length(fftSize))
